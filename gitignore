@@ -1,0 +1,32 @@
+# ============================================================
+#  SEGREDOS — NADA DISTO PODE SUBIR
+#
+#  Os .bat contem:   set OPENCODE_SERVER_PASSWORD=...
+#  O config_lcc.json contem a senha de RPC da carteira.
+#
+#  Num repo publico isso entrega a senha do servidor que roda
+#  comandos e edita arquivos no seu PC. E o historico do git
+#  guarda para sempre, mesmo que voce apague o arquivo depois.
+#
+#  No GitHub Pages so precisam estar:
+#      index.html  manifest.json  sw.js  e os icones .png
+# ============================================================
+
+*.bat
+opencode.jsonc
+.opencode/
+
+# mineracao e carteiras
+config_*.json
+*.conf
+wallet*
+*.dat
+
+# diagnostico (pode conter endereco e versao do seu servidor)
+diagnostico.py
+chatpc-diagnostico.txt
+
+# lixo do sistema
+Thumbs.db
+desktop.ini
+.DS_Store
