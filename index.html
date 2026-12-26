@@ -13,9 +13,14 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.8/purify.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<!-- Bibliotecas servidas da propria pasta, nao de um CDN.
+     Motivo: esta pagina guarda no localStorage a URL do tunel e a senha do
+     servidor. Um script de terceiro comprometido leria as duas e teria shell
+     no PC. Servidas daqui, nao existe terceiro. De quebra, funcionam offline.
+     Para atualizar, troque os arquivos em vendor/ e suba CACHE no sw.js. -->
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="vendor/highlight.min.js"></script>
 <style>
 /* ============================================================
    Chat PC — painel de instrumentos
@@ -231,8 +236,8 @@ select:focus,input:focus{border-color:var(--muted)}
 .opt-text span{display:block;font-size:11.5px;color:var(--muted);line-height:1.45;margin-top:1px}
 .turbo-toggle{display:flex;align-items:center;gap:6px;cursor:pointer;flex-shrink:0}
 .turbo-toggle input[type="checkbox"]{width:15px;height:15px;accent-color:var(--ready);cursor:pointer}
-#turbo-status,#fallback-status{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
-#turbo-status.on,#fallback-status.on{color:var(--ready)}
+#turbo-status,#fallback-status,#pagos-status{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+#turbo-status.on,#fallback-status.on,#pagos-status.on{color:var(--ready)}
 .zoom-btns{display:flex;align-items:center;gap:4px;flex-shrink:0}
 .zoom-btns button{
   width:26px;height:26px;border-radius:var(--r-field);border:1px solid var(--line);
@@ -756,6 +761,13 @@ select:focus,input:focus{border-color:var(--muted)}
         </label>
       </div>
       <div class="sheet-opt">
+        <span class="opt-text"><b>Escalar para modelos pagos</b><span>Esgotadas as gratuitas, o fallback passa a tentar as pagas. Consome crédito do provedor.</span></span>
+        <label class="turbo-toggle">
+          <input type="checkbox" id="pagos-mode" checked>
+          <span id="pagos-status" class="on">ON</span>
+        </label>
+      </div>
+      <div class="sheet-opt">
         <span class="opt-text"><b>Render rápido</b><span>Pinta a resposta em blocos maiores, em vez de letra a letra.</span></span>
         <label class="turbo-toggle">
           <input type="checkbox" id="turbo-mode">
@@ -814,6 +826,10 @@ const DEFAULT_USER = 'opencode';
 const MAX_FILE_CHARS = 60000;
 const SAVE_DEBOUNCE_MS = 400;
 const CHARS_PER_TOKEN = 3.2;
+// Quantos modelos diferentes o fallback automatico pode tentar numa mesma
+// pergunta, contando o que voce escolheu. Com ~10 gratuitas na lista do Zen,
+// parar em 3 desistia cedo demais.
+const MAX_FALLBACK = 6;
 
 // ===== STATE =====
 let conversations = [], activeId = null, isStreaming = false;
@@ -824,6 +840,7 @@ let models = [], agents = [];
 let currentModel = null, currentAgent = '';
 let connected = false;
 let zoomLevel = 100, turboMode = true, autoFallback = true, darkMode = false, notifEnabled = false;
+let escalarPagos = true;
 let saveTimer = null, lastRenderSig = null, rafPending = false;
 let lastPromptContext = { cId: null, text: '' };
 
@@ -840,6 +857,7 @@ const attachPreview=$('attach-preview-row');
 const zoomVal=$('zoom-val');
 const turboCheck=$('turbo-mode'), turboStatus=$('turbo-status');
 const fallbackCheck=$('fallback-mode'), fallbackStatus=$('fallback-status');
+const pagosCheck=$('pagos-mode'), pagosStatus=$('pagos-status');
 const darkBtn=$('dark-btn'), notifBtn=$('notif-btn');
 const convSearch=$('conv-search'), charCounter=$('char-counter');
 const scrollBtn=$('scroll-btn');
@@ -911,18 +929,36 @@ function ocFetch(path, opts={}){
 }
 
 function ehGratis(m){
+  // Modelo local roda na sua maquina: nao ha cobranca, mesmo sem "free"
+  // no nome. Sem esta linha o Qwen do Ollama era tratado como pago e
+  // ficava de fora quando "Escalar para pagos" estivesse desligado —
+  // justo o modelo que voce quer no plano B offline.
+  if(/^(ollama|lmstudio|llamacpp|llama-cpp|localai)$/i.test(m.providerID||'')) return true;
   return /free/i.test((m.id||'') + ' ' + (m.name||''));
 }
 
+// ANTES: se houvesse mais de UMA gratuita na lista, o pool era so as
+// gratuitas — e o fallback nunca chegava numa paga, mesmo com credito e
+// mesmo ela funcionando. Com ~10 gratuitas no Zen, isso era sempre o caso.
+// AGORA: percorre a lista toda. Ela ja chega ordenada com as gratuitas
+// primeiro (ver o sort em carregarModelos), entao a escalada e natural:
+// gastou as gratis, passa para as pagas — se o interruptor permitir.
 function proximoModeloDisponivel(tentados){
   if(!models.length) return null;
-  const gratis = models.filter(ehGratis);
-  const pool = gratis.length > 1 ? gratis : models;
+  let pool = escalarPagos ? models : models.filter(ehGratis);
+  if(!pool.length) pool = models;   // so pagas na lista: melhor tentar que travar
   for(const m of pool){
     const key = m.providerID + '/' + m.id;
     if(!tentados.has(key)) return key;
   }
   return null;
+}
+
+// Rotulo honesto: voce precisa saber quando a troca vai custar dinheiro.
+function rotuloModelo(key){
+  const m = models.find(x=>x.providerID+'/'+x.id===key);
+  if(!m) return key;
+  return (m.name||m.id) + (ehGratis(m) ? '' : ' (pago)');
 }
 
 function selecionarModeloProgramatico(modelKey){
@@ -1043,7 +1079,7 @@ async function conectar(silencioso=false){
 
 function explicarFalha(msg){
   if(checarLNA()){
-    showToast('A página está em https e o endereço aponta para o próprio aparelho. '+
+    showToast('A página está em https e o endereço é da rede local. '+
       'O navegador bloqueia. Rode o iniciar-remoto.bat e cole aqui a URL do túnel.','error',12000);
     return;
   }
@@ -1062,12 +1098,28 @@ function ehLoopback(u){
   return /^(https?:\/\/)?(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(String(u||'').trim());
 }
 
+// ehLoopback responde "e o proprio PC?" e so serve para rotular o chip.
+// Para o bloqueio do navegador o que importa e outra pergunta: "e um
+// endereco de rede local?". O IP da LAN (192.168.x.x) e tao bloqueado numa
+// pagina https quanto o 127.0.0.1, e antes caia no erro generico.
+function ehRedeLocal(u){
+  const h = String(u||'').trim().replace(/^https?:\/\//,'').split(/[:\/]/)[0].toLowerCase();
+  if(!h) return false;
+  if(h==='localhost' || h==='::1' || h==='[::1]' || h.endsWith('.local')) return true;
+  if(/^127\./.test(h)) return true;              // loopback
+  if(/^10\./.test(h)) return true;               // privada classe A
+  if(/^192\.168\./.test(h)) return true;         // privada classe C
+  if(/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;  // privada classe B
+  if(/^169\.254\./.test(h)) return true;         // link-local
+  return false;
+}
+
 function checarLNA(){
   const alvo = (ocUrlInput.value.trim() || DEFAULT_URL);
-  const problema = location.protocol === 'https:' && ehLoopback(alvo);
+  const problema = location.protocol === 'https:' && ehRedeLocal(alvo);
   if(problema){
-    lnaHint.textContent = 'Esta página está em https e este endereço aponta para o seu próprio '+
-      'aparelho — o navegador bloqueia. Rode o iniciar-remoto.bat no PC e cole aqui a URL https do túnel.';
+    lnaHint.textContent = 'Esta página está em https e este endereço é da rede local (ou do próprio '+
+      'aparelho) — o navegador bloqueia a chamada. Rode o iniciar-remoto.bat no PC e cole aqui a URL https do túnel.';
   }
   lnaHint.classList.toggle('show', problema);
   return problema;
@@ -1616,11 +1668,9 @@ function mostrarBotoesFallback(bubble, c, texto, tentados){
   bar.className = 'retry-bar';
 
   if(proximo){
-    const mObj = models.find(x=>x.providerID+'/'+x.id===proximo);
-    const nomeProx = mObj ? (mObj.name||mObj.id) : proximo;
     const btnProx = document.createElement('button');
     btnProx.className = 'retry-btn primary';
-    btnProx.textContent = '↻ Tentar com ' + nomeProx;
+    btnProx.textContent = '↻ Tentar com ' + rotuloModelo(proximo);
     btnProx.addEventListener('click', ()=>{
       if(isStreaming) return;
       selecionarModeloProgramatico(proximo);
@@ -1881,13 +1931,16 @@ async function rodar(c, texto, tentados = new Set()){
       else { mostrarBotoesFallback(bubble, c, texto, tentados); }
     } else {
       clearInterval(vigia);
-      if(autoFallback && falhouPorProvedor && !acumulado.trim() && tentados.size < 3){
+      if(autoFallback && falhouPorProvedor && !acumulado.trim() && tentados.size < MAX_FALLBACK){
         const prox = proximoModeloDisponivel(tentados);
         if(prox){
-          const mObj = models.find(x=>x.providerID+'/'+x.id===prox);
-          const nomeProx = mObj ? (mObj.name||mObj.id) : prox;
-          DIAG.add('auto-fallback -> '+prox);
-          showToast('Modelo indisponível. Trocando automaticamente para '+nomeProx+'…','warn',4000);
+          const mObjProx = models.find(x=>x.providerID+'/'+x.id===prox);
+          const proxEhPago = mObjProx ? !ehGratis(mObjProx) : false;
+          DIAG.add('auto-fallback -> '+prox+(proxEhPago?' (pago)':''));
+          showToast((proxEhPago
+              ? 'Gratuitas esgotadas. Trocando para '+rotuloModelo(prox)+' — isso consome crédito.'
+              : 'Modelo indisponível. Trocando automaticamente para '+rotuloModelo(prox)+'…'),
+            'warn', proxEhPago?7000:4000);
           bubble.closest('.msg-block')?.remove();
           selecionarModeloProgramatico(prox);
           c.model = prox;
@@ -2003,6 +2056,11 @@ fallbackCheck.addEventListener('change',()=>{
   fallbackStatus.textContent=autoFallback?'ON':'OFF'; fallbackStatus.className=autoFallback?'on':'';
 });
 
+pagosCheck.addEventListener('change',()=>{
+  escalarPagos=pagosCheck.checked; localStorage.setItem('chatpc_escalar_pagos',String(escalarPagos));
+  pagosStatus.textContent=escalarPagos?'ON':'OFF'; pagosStatus.className=escalarPagos?'on':'';
+});
+
 notifBtn.addEventListener('click',async()=>{
   if(!('Notification' in window)){ showToast('Navegador não suporta notificações.','error'); return; }
   if(Notification.permission==='granted'){
@@ -2109,11 +2167,14 @@ function init(){
   conversations.forEach(migra);
 
   ocUrl=localStorage.getItem('chatpc_oc_url')||DEFAULT_URL;
-  ocPass=localStorage.getItem('chatpc_oc_pass')||'chatpc';
+  // Sem senha de exemplo: ela ficava preenchida para qualquer um que
+  // abrisse a pagina, e mascarava "senha errada" como "servidor mudo".
+  ocPass=localStorage.getItem('chatpc_oc_pass')||'';
   zoomLevel=parseInt(localStorage.getItem('chatpc_zoom')||'100',10);
   darkMode=(localStorage.getItem('chatpc_dark')||'1')==='1';
   turboMode=localStorage.getItem('chatpc_turbo')!=='false';
   autoFallback=localStorage.getItem('chatpc_fallback')!=='false';
+  escalarPagos=localStorage.getItem('chatpc_escalar_pagos')!=='false';
   activeId=sessionStorage.getItem('chatpc_active')||null;
   if(activeId&&!conversations.find(c=>c.id===activeId)) activeId=null;
 
@@ -2124,6 +2185,8 @@ function init(){
   turboStatus.textContent=turboMode?'ON':'OFF'; turboStatus.className=turboMode?'on':'';
   fallbackCheck.checked=autoFallback;
   fallbackStatus.textContent=autoFallback?'ON':'OFF'; fallbackStatus.className=autoFallback?'on':'';
+  pagosCheck.checked=escalarPagos;
+  pagosStatus.textContent=escalarPagos?'ON':'OFF'; pagosStatus.className=escalarPagos?'on':'';
   applyZoom(); applyDark();
   renderConvList(); renderMessages(true);
 
