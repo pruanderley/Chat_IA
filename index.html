@@ -269,6 +269,26 @@ select:focus,input:focus{border-color:var(--muted)}
 .head-chip:empty{display:none}
 #head-agent{color:var(--ink)}
 #head-model{cursor:pointer}
+
+/* Esta regra tinha sumido junto com o rodape da barra lateral, mas a
+   classe continuou nos botoes de tema e sino do cabecalho: eles vinham
+   com o estilo PADRAO de <button> do navegador — fundo rgb(239,239,239)
+   e texto preto. No tema claro passava por cinza proposital; no escuro
+   era uma caixa branca no canto. */
+.icon-btn{
+  width:32px;height:32px;flex-shrink:0;
+  background:transparent;border:1px solid transparent;border-radius:var(--r-field);
+  color:var(--muted);cursor:pointer;display:flex;align-items:center;justify-content:center;
+  padding:0;font-family:var(--sans);transition:background .12s,color .12s,border-color .12s;
+}
+.icon-btn:hover{background:var(--panel-2);color:var(--ink)}
+.icon-btn:active{background:var(--panel)}
+.icon-btn.active{color:var(--ready);border-color:var(--line)}
+
+/* Vivem no rodape oculto, mas o setStatus escreve neles. */
+.util-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.util-btns{display:flex;gap:4px}
+#status-dot .dot{width:6px;height:6px;border-radius:50%;background:var(--faint);flex-shrink:0}
 #head-model:hover{border-color:var(--muted);color:var(--ink)}
 .head-tools{display:flex;gap:3px;flex-shrink:0;margin-left:3px}
 
@@ -493,19 +513,82 @@ select:focus,input:focus{border-color:var(--muted)}
 @media(max-width:768px){
   #hamburger{display:block}
   #sidebar{
-    position:fixed;top:0;bottom:0;left:0;width:84vw;max-width:292px;z-index:50;
-    transform:translateX(-100%);transition:transform .22s ease;box-shadow:4px 0 24px rgba(10,14,18,.18);
+    position:fixed;top:0;bottom:0;left:0;width:84vw;max-width:300px;z-index:50;
+    transform:translateX(-100%);transition:transform .22s ease;box-shadow:4px 0 28px rgba(10,14,18,.3);
+    padding-bottom:env(safe-area-inset-bottom);
   }
   #sidebar.open{transform:translateX(0)}
   #overlay.open{display:block}
-  #chat-head{padding:0 14px}
-  .head-chip{display:none}
-  #chat-inner{padding:20px 14px 14px;gap:18px}
-  #empty-state{padding:28px 16px}
-  .empty-title{font-size:22px}
-  #input-area{padding:9px 12px 12px}
-  #prompt{font-size:16px}
-  #sheet{padding:20px 14px}
+
+  /* Cabecalho: o modelo e o estado mais util da tela e some no desktop
+     por falta de espaco. No celular ele FICA — e o que responde a
+     pergunta "quem esta me respondendo". O agente cede o lugar. */
+  #chat-head{padding:0 8px 0 4px;height:54px;gap:6px}
+  #topbar-title{font-size:14px}
+  #head-agent{display:none}
+  #head-model{display:inline-block;max-width:36vw;overflow:hidden;text-overflow:ellipsis}
+
+  /* Leitura: linha mais alta e largura cheia. O limite de 68ch e para
+     monitor; no celular ele so desperdicia margem. */
+  #chat-inner{padding:18px 14px 16px;gap:22px}
+  .bubble{font-size:15.5px;line-height:1.72}
+  .msg.assistant .bubble{max-width:none}
+  .msg.user .bubble{padding:11px 14px}
+  .avatar{font-size:11px}
+  .code-wrap{margin:12px 0}
+  .code-wrap pre{padding:12px}
+  .code-wrap pre code{font-size:12.4px;line-height:1.6}
+  .bubble table{font-size:13px}
+
+  #empty-state{padding:26px 16px;gap:12px}
+  .empty-title{font-size:23px;max-width:20ch}
+  .empty-sub{font-size:14px}
+
+  /* Alvos de toque: dedo nao acerta 22px. */
+  .starter-chip{padding:10px 15px;font-size:13.5px}
+  .conv-item{padding:10px;gap:10px}
+  .conv-title{font-size:14px}
+  .conv-act{width:34px;height:34px}
+  .conv-act svg{width:15px;height:15px}
+  .icon-btn{width:38px;height:38px}
+  .icon-btn svg{width:18px;height:18px}
+  #hamburger{padding:8px 8px 8px 6px}
+  #hamburger svg{width:20px;height:20px}
+  .inp-btn{width:40px;height:40px}
+  .inp-btn svg{width:19px;height:19px}
+  #send-btn,#stop-btn{width:40px;height:40px}
+  #send-btn svg{width:18px;height:18px}
+  #state-strip{padding:11px 12px}
+  #btn-new{padding:11px 12px;font-size:14px}
+  input[type="search"]{padding:10px 10px 10px 30px;font-size:14px}
+  .btn-sm{padding:10px 6px;font-size:12.5px}
+  #conn-test{padding:11px}
+  select,input[type="password"],input[type="text"]{padding:10px}
+
+  /* Barra de gestos do Android: sem isto o campo fica por baixo dela. */
+  #input-area{padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
+  #input-row{padding:5px 5px 5px 2px;border-radius:22px}
+  #prompt{font-size:16px;padding:9px 6px}
+  .input-hint{display:none}
+  .input-footer{justify-content:flex-end;margin:5px auto 0}
+
+  /* Rolagem com inercia, e sem arrastar a pagina inteira junto. */
+  #chat-scroll{-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain}
+  #conv-scroll,#sheet-box{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+
+  #scroll-btn{bottom:88px;right:14px;width:38px;height:38px}
+  #sheet{padding:16px 12px}
+  #sheet-box{max-height:calc(100dvh - 32px)}
+  #toast-container{left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom))}
+  .toast{max-width:none}
+}
+
+/* Sem passagem de mouse, o estado :hover gruda depois do toque. */
+@media(hover:none){
+  .conv-item:hover{background:transparent}
+  .conv-item.active{background:var(--surface)}
+  .msg-meta{opacity:1}
+  button{touch-action:manipulation}
 }
 
 .conv-act svg,.inp-btn svg,.icon-btn svg,#hamburger svg,#reload-models svg,
@@ -794,6 +877,22 @@ const ICON={
   lua:_s+'<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
   sol:_s+'<circle cx="12" cy="12" r="4"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.2" y1="4.2" x2="5.6" y2="5.6"/><line x1="18.4" y1="18.4" x2="19.8" y2="19.8"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.2" y1="19.8" x2="5.6" y2="18.4"/><line x1="18.4" y1="5.6" x2="19.8" y2="4.2"/></svg>'
 };
+
+// ===== TOQUE =====
+// O criterio e o ponteiro, nao a largura: o que muda e o dedo.
+// Num celular nao existe Ctrl, nem Esc, nem arrastar arquivo — manter
+// essas dicas na tela e ocupar espaco para mentir.
+const ehToque = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || false;
+
+function ajustarTextosDeToque(){
+  if(!ehToque) return;
+  const p=document.getElementById('prompt');
+  if(p) p.placeholder='Mensagem…';
+  const b=document.getElementById('conv-search');
+  if(b) b.placeholder='Buscar conversas';
+  const h=document.querySelector('.input-hint');
+  if(h) h.textContent='';
+}
 
 // ===== HELPERS =====
 function authHeader(){
@@ -1570,7 +1669,8 @@ async function rodar(c, texto, tentados = new Set()){
       if(seg>=20) txt='trabalhando há '+seg+'s';
       if(parado>=120) txt+=' · sem novidade há '+parado+'s';
     } else if(seg>=75){
-      txt='esperando há '+seg+'s — o modelo parece em fila. Esc para parar e trocar.';
+      txt='esperando há '+seg+'s — o modelo parece em fila. '+
+          (ehToque?'Toque no quadrado para parar.':'Esc para parar e trocar.');
     } else if(seg>=15){
       txt='esperando '+nomeModeloAtual+' ('+seg+'s)';
     }
@@ -2019,6 +2119,7 @@ function init(){
 
   ocUrlInput.value=ocUrl; ocPassInput.value=ocPass;
   carregarUrls(); renderUrlChips(); checarLNA(); atualizarPainel();
+  ajustarTextosDeToque();
   turboCheck.checked=turboMode;
   turboStatus.textContent=turboMode?'ON':'OFF'; turboStatus.className=turboMode?'on':'';
   fallbackCheck.checked=autoFallback;
