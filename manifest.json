@@ -1,7 +1,7 @@
 {
   "name": "Chat PC — Estudo & Projetos",
   "short_name": "Chat PC",
-  "description": "Cliente do servidor OpenCode: programação, estudo bíblico e pesquisa.",
+  "description": "Cliente do servidor OpenCode: programacao, estudo biblico e pesquisa, sem chave de API.",
   "lang": "pt-BR",
   "start_url": "./index.html",
   "scope": "./",
@@ -10,8 +10,11 @@
   "background_color": "#0e1216",
   "theme_color": "#0e1216",
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48cmVjdCB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcng9IjExMiIgZmlsbD0iI2Q5NzM1OSIvPjxwYXRoIGQ9Ik0zODQgMjkwYTM0IDM0IDAgMCAxLTM0IDM0SDE3NmwtNjQgNjRWMTU2YTM0IDM0IDAgMCAxIDM0LTM0aDIwNGEzNCAzNCAwIDAgMSAzNCAzNHoiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
   ]
 }

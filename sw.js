@@ -5,16 +5,25 @@
 
    Regra simples: so entra em cache o que for da MESMA origem da
    pagina e nao tiver /api/ no caminho. Qualquer outra origem,
-   tunel inclusive, o service worker nem olha. */
+   tunel inclusive, o service worker nem olha.
+
+   v4: as tres bibliotecas sairam do CDN e vivem em vendor/. Entraram
+   no SHELL para que o app funcione offline ja na primeira instalacao,
+   e nao so depois que uma visita online as tenha cacheado de passagem.
+
+   v4 tambem muda a estrategia da PAGINA (so dela) para rede-primeiro:
+   antes, trocar o index.html exigia Ctrl+Shift+R, porque o
+   stale-while-revalidate devolvia a copia velha e so atualizava na
+   abertura seguinte. Agora, com rede, voce ve a versao nova na hora;
+   sem rede, cai no cache como antes. */
 const CACHE = 'chatpc-v4';
 const SHELL = [
   './',
   './index.html',
   './manifest.json',
-  './icon-192.png',
-  './icon-512.png',
-  './icon-maskable-512.png',
-  './apple-touch-icon.png'
+  './vendor/marked.min.js',
+  './vendor/purify.min.js',
+  './vendor/highlight.min.js'
 ];
 
 self.addEventListener('install', e => {
@@ -40,9 +49,27 @@ self.addEventListener('fetch', e => {
   let url;
   try { url = new URL(req.url); } catch (_) { return; }
 
+  // Outra origem (tunel, fontes, qualquer coisa): deixa o browser resolver.
   if (url.origin !== self.location.origin) return;
+
+  // Mesma origem, mas e API: nunca cacheia.
   if (/\/api\//.test(url.pathname)) return;
 
+  // A pagina em si: rede primeiro, cache so como rede de seguranca.
+  if (req.mode === 'navigate') {
+    e.respondWith(
+      fetch(req).then(res => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
+        }
+        return res;
+      }).catch(() => caches.match(req).then(hit => hit || caches.match('./index.html')))
+    );
+    return;
+  }
+
+  // Resto do shell (vendor/, manifest, icones): stale-while-revalidate.
   e.respondWith(
     caches.match(req).then(hit => {
       const net = fetch(req).then(res => {
