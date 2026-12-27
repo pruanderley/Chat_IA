@@ -245,10 +245,6 @@ select:focus,input:focus{border-color:var(--muted)}
 .prio-row + .sheet-opt{border-top:1px solid var(--line-soft)}
 .prio-row b{display:block;font-size:12.5px;font-weight:500;color:var(--ink)}
 .prio-row > span{display:block;font-size:11.5px;color:var(--muted);line-height:1.45;margin:1px 0 7px}
-.dica-prov{
-  display:block;font-family:var(--mono);font-size:10.5px;color:var(--faint);
-  line-height:1.5;margin:6px 0 0;word-break:break-word;
-}
 .zoom-btns{display:flex;align-items:center;gap:4px;flex-shrink:0}
 .zoom-btns button{
   width:26px;height:26px;border-radius:var(--r-field);border:1px solid var(--line);
@@ -780,12 +776,6 @@ select:focus,input:focus{border-color:var(--muted)}
           <option value="sogratis">Somente gratuitas</option>
         </select>
       </div>
-      <div class="prio-row">
-        <b>Provedores gratuitos</b>
-        <span>Separados por vírgula. Tudo que vier destes provedores conta como grátis, além dos modelos que já trazem "free" no nome.</span>
-        <input type="text" id="prov-gratis" spellcheck="false" autocomplete="off" placeholder="ollama, google, …">
-        <span id="dica-prov" class="dica-prov"></span>
-      </div>
       <div class="sheet-opt">
         <span class="opt-text"><b>Render rápido</b><span>Pinta a resposta em blocos maiores, em vez de letra a letra.</span></span>
         <label class="turbo-toggle">
@@ -862,18 +852,6 @@ let zoomLevel = 100, turboMode = true, autoFallback = true, darkMode = false, no
 // 'pagas' | 'gratis' | 'sogratis'. Manda na ordem do seletor E na fila do
 // fallback, para que as duas nunca discordem.
 let prioridadeModelos = 'pagas';
-
-// Provedores cujos modelos contam como gratuitos mesmo sem "free" no nome.
-//
-// POR QUE ISTO E EDITAVEL E NAO UMA LISTA FIXA: depende da SUA conta, nao
-// do provedor. Os modelos do Gemini sao gratuitos na camada gratuita do AI
-// Studio, mas a mesma chave com faturamento ligado passa a ser cobrada.
-// Uma lista cravada no codigo estaria certa hoje e errada depois, sem
-// avisar — e o erro apareceria como cobranca, nao como mensagem.
-//
-// O Groq fica de fora de proposito: so entra se voce o acrescentar aqui.
-const PROV_GRATIS_PADRAO = ['ollama','lmstudio','llamacpp','llama-cpp','localai','google','cloudflare'];
-let provedoresGratis = PROV_GRATIS_PADRAO.slice();
 let saveTimer = null, lastRenderSig = null, rafPending = false;
 let lastPromptContext = { cId: null, text: '' };
 
@@ -891,7 +869,6 @@ const zoomVal=$('zoom-val');
 const turboCheck=$('turbo-mode'), turboStatus=$('turbo-status');
 const fallbackCheck=$('fallback-mode'), fallbackStatus=$('fallback-status');
 const selPrioridade=$('sel-prioridade');
-const provGratisInput=$('prov-gratis'), dicaProv=$('dica-prov');
 const darkBtn=$('dark-btn'), notifBtn=$('notif-btn');
 const convSearch=$('conv-search'), charCounter=$('char-counter');
 const scrollBtn=$('scroll-btn');
@@ -911,7 +888,6 @@ const DIAG={
       'agente   : '+(currentAgent||'?'),
       'fallback : '+(autoFallback?'ON':'OFF'),
       'priorid. : '+prioridadeModelos,
-      'prov.free: '+provedoresGratis.join(','),
       'navegador: '+navigator.userAgent,
       '', '--- ultimos eventos do SSE ---', ...this.linhas].join('\n');
   }
@@ -964,32 +940,13 @@ function ocFetch(path, opts={}){
   return fetch(api(path), Object.assign({}, opts, {headers}));
 }
 
-// Duas maneiras de um modelo ser gratuito:
-//   1. o provedor esta na sua lista de provedores gratuitos (Ajustes);
-//   2. o proprio nome traz "free" — e o caso do OpenRouter (:free) e das
-//      gratuitas do Zen.
-// A segunda sozinha nao bastava: gemini-3.8-flash e gpt-oss-120b nao tem
-// "free" no nome e seriam rotulados como pagos.
 function ehGratis(m){
-  const prov = String(m.providerID||'').toLowerCase();
-  if(provedoresGratis.includes(prov)) return true;
+  // Modelo local roda na sua maquina: nao ha cobranca, mesmo sem "free"
+  // no nome. Sem esta linha o Qwen do Ollama era tratado como pago e
+  // ficava de fora quando "Escalar para pagos" estivesse desligado —
+  // justo o modelo que voce quer no plano B offline.
+  if(/^(ollama|lmstudio|llamacpp|llama-cpp|localai)$/i.test(m.providerID||'')) return true;
   return /free/i.test((m.id||'') + ' ' + (m.name||''));
-}
-
-function lerProvedoresGratis(txt){
-  return String(txt||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
-}
-
-// Mostra embaixo do campo quais provedores existem de fato na sua lista.
-// Sem isto voce teria que adivinhar o identificador certo para digitar —
-// se o Gemini entra como "google" ou "google-ai", por exemplo.
-function atualizarDicaProvedores(){
-  if(!dicaProv) return;
-  const vistos = [...new Set(models.map(m=>String(m.providerID||'').toLowerCase()))]
-                   .filter(Boolean).sort();
-  dicaProv.textContent = vistos.length
-    ? 'Provedores na sua lista agora: ' + vistos.join(', ')
-    : 'Conecte-se ao servidor para ver os provedores disponíveis.';
 }
 
 // Ordena a lista conforme a prioridade escolhida. O seletor e a fila do
@@ -1004,15 +961,57 @@ function ordenarModelos(){
   });
 }
 
-function proximoModeloDisponivel(tentados){
+function proximoModeloDisponivel(tentados, provedoresRuins){
   if(!models.length) return null;
   let pool = prioridadeModelos==='sogratis' ? models.filter(ehGratis) : models;
   if(!pool.length) pool = models;   // nenhuma gratuita na lista: tentar e melhor que travar
-  for(const m of pool){
-    const key = m.providerID + '/' + m.id;
-    if(!tentados.has(key)) return key;
+  const livres = pool.filter(m => !tentados.has(m.providerID + '/' + m.id));
+  if(!livres.length) return null;
+
+  // Primeira passada: um modelo de provedor que ainda NAO recusou nesta
+  // pergunta. Antes a funcao devolvia o proximo da lista ordenada, e numa
+  // lista ordenada por nome o vizinho quase sempre e do mesmo provedor que
+  // acabou de recusar. Trocava de modelo sem trocar de problema: tres
+  // tentativas queimadas no mesmo lugar antes de chegar em outro provedor.
+  if(provedoresRuins && provedoresRuins.size){
+    const outro = livres.find(m => !provedoresRuins.has(m.providerID));
+    if(outro) return outro.providerID + '/' + outro.id;
   }
-  return null;
+  return livres[0].providerID + '/' + livres[0].id;
+}
+
+// Por que isto existe: o rotulo antigo tinha dois estados, "cota estourada"
+// ou "provedor recusou", e a deteccao de cota olhava so  d.status  e o texto
+// cru do evento. Quando o 429 vinha aninhado (d.error.status, d.response.status)
+// caia tudo no segundo rotulo — que e o balde do resto. Voce lia "recusou" e
+// ia procurar problema de chave, quando era fila. Agora o balde e o ultimo
+// caso, nao o primeiro, e cada causa pede uma acao diferente.
+function classificarFalha(d){
+  const txt = JSON.stringify(d || {});
+  const nums = [];
+  (function cata(o, prof){
+    if(!o || typeof o !== 'object' || prof > 4) return;
+    for(const k in o){
+      const v = o[k];
+      if(/^(status|statusCode|code)$/i.test(k) && typeof v === 'number') nums.push(v);
+      else if(v && typeof v === 'object') cata(v, prof + 1);
+    }
+  })(d, 0);
+  // So aceita o numero junto de uma palavra de status: um  \b500\b  solto
+  // casaria com qualquer contagem de token no meio do evento.
+  const tem = x => nums.includes(x) || new RegExp('(status|code|http)\\D{0,4}' + x, 'i').test(txt);
+
+  if(tem(429) || /quota|rate.?limit|too many requests|exceeded/i.test(txt))
+    return { tipo:'cota', rotulo:'cota do provedor estourada',
+             frase:'a cota deste modelo no provedor acabou.' };
+  if(tem(529) || tem(503) || tem(502) || tem(500) || /overload|capacity|unavailable|try again/i.test(txt))
+    return { tipo:'sobrecarga', rotulo:'provedor sobrecarregado',
+             frase:'o provedor esta sobrecarregado neste momento. Nao e a sua chave nem o seu credito.' };
+  if(tem(401) || tem(403) || /unauthor|invalid.?api|credit|billing|payment/i.test(txt))
+    return { tipo:'acesso', rotulo:'provedor negou acesso',
+             frase:'o provedor negou acesso: chave ausente, invalida ou sem credito.' };
+  return { tipo:'outro', rotulo:'provedor recusou',
+           frase:'o provedor recusou tres vezes seguidas.' };
 }
 
 // Rotulo honesto: voce precisa saber quando a troca vai custar dinheiro.
@@ -1020,6 +1019,68 @@ function rotuloModelo(key){
   const m = models.find(x=>x.providerID+'/'+x.id===key);
   if(!m) return key;
   return (m.name||m.id) + (ehGratis(m) ? '' : ' (pago)');
+}
+
+// ============================================================
+//  TROCAR DE MODELO SEM PERDER O TRABALHO
+//
+//  O fallback antigo fazia  c.sessionID = null  e criava uma sessao nova.
+//  Isso apagava NO SERVIDOR a conversa inteira: o que foi conversado, quais
+//  arquivos o agente leu, quais ele editou, o que ja tinha decidido. O
+//  modelo seguinte recebia so a ultima mensagem do usuario, sozinha — por
+//  isso ele "chegava perdido" no meio de um firmware ou de um sermao.
+//
+//  A API tem endpoint proprio para isso:  POST /api/session/{id}/model
+//  troca o modelo a partir da proxima chamada, e a sessao continua viva.
+//
+//  O schema tem  additionalProperties: false , entao um nome de campo
+//  errado e REJEITADO em vez de ignorado. Como a documentacao publica nao
+//  mostra os campos de Model.Ref, aqui vao as duas formas provaveis: a
+//  primeira e a mesma que o criarSessao ja usa e que comprovadamente
+//  funciona. Custa no maximo uma requisicao extra e evita depender de
+//  palpite meu.
+// ============================================================
+async function trocarNaSessao(c, caminho, corpos){
+  if(!c.sessionID) return false;
+  for(const corpo of corpos){
+    try{
+      const r = await ocFetch('/api/session/'+encodeURIComponent(c.sessionID)+caminho, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify(corpo)
+      });
+      DIAG.add('POST'+caminho+' '+JSON.stringify(corpo).slice(0,80)+' -> HTTP '+r.status);
+      if(r.ok) return true;
+    }catch(e){ DIAG.add('POST'+caminho+' falhou: '+e.message); }
+  }
+  return false;
+}
+
+async function trocarModeloDaSessao(c, modelKey){
+  const m = models.find(x => x.providerID+'/'+x.id === modelKey);
+  if(!m) return false;
+  return trocarNaSessao(c, '/model', [
+    { model: { id: m.id,      providerID: m.providerID } },
+    { model: { modelID: m.id, providerID: m.providerID } }
+  ]);
+}
+
+async function trocarAgenteDaSessao(c, agentId){
+  if(!agentId) return true;
+  return trocarNaSessao(c, '/agent', [ { agent: agentId } ]);
+}
+
+// O texto que o modelo novo recebe ao assumir. Note o que ele NAO e: nao
+// e a pergunta original repetida. A sessao ja contem a pergunta e tudo que
+// o modelo anterior fez; reenviar o texto faria ele ver a pergunta duas
+// vezes e recomecar do zero — justamente o estrago que queremos evitar.
+function textoDeRetomada(modeloAnterior){
+  return 'A execucao anterior foi interrompida porque o provedor do modelo '+
+    (modeloAnterior||'anterior')+' ficou indisponivel no meio do trabalho.\n\n'+
+    'Voce assumiu a MESMA sessao e tem todo o historico acima: a conversa, as '+
+    'ferramentas que ja rodaram e os arquivos que ja foram lidos ou editados.\n\n'+
+    'NAO recomece do zero e NAO refaca o que ja foi feito. Primeiro confira o '+
+    'estado atual do que estava sendo trabalhado, depois continue de onde parou. '+
+    'Se algo ficou pela metade, termine aquilo antes de seguir.';
 }
 
 function selecionarModeloProgramatico(modelKey){
@@ -1226,34 +1287,21 @@ ocUrlInput.addEventListener('input', checarLNA);
 function renderizarModelos(){
   if(!models.length){
     selModel.innerHTML='<option value="">Nenhum modelo disponível</option>';
-    currentModel=null; atualizarDicaProvedores(); return;
+    currentModel=null; return;
   }
   ordenarModelos();
-
-  // Em "Somente gratuitas" as pagas somem tambem do seletor: o ajuste diz
-  // "somente", entao a tela tem que dizer a mesma coisa. Mas se nao houver
-  // NENHUMA gratuita, mostrar tudo e melhor que deixar a lista vazia e o
-  // app inutilizavel — com um aviso, para a troca nao ser silenciosa.
-  let visiveis = models;
-  if(prioridadeModelos === 'sogratis'){
-    const gratis = models.filter(ehGratis);
-    if(gratis.length) visiveis = gratis;
-    else showToast('Nenhum modelo gratuito na lista. Mostrando todos.','warn',7000);
-  }
-
   selModel.innerHTML='';
-  visiveis.forEach(m=>{
+  models.forEach(m=>{
     const o=document.createElement('option');
     o.value = m.providerID + '/' + m.id;
-    // Pago tambem e rotulado: se a troca custa dinheiro, tem que estar escrito.
+    // Pago agora tambem e rotulado: se a troca custa dinheiro, tem que estar escrito.
     o.textContent = (m.name||m.id) + (ehGratis(m)?'  (grátis)':'  (pago)');
     selModel.appendChild(o);
   });
   const salvo = localStorage.getItem('chatpc_model');
-  const achado = salvo && visiveis.find(m=>m.providerID+'/'+m.id===salvo);
+  const achado = salvo && models.find(m=>m.providerID+'/'+m.id===salvo);
   currentModel = achado ? salvo : selModel.options[0].value;
   selModel.value = currentModel;
-  atualizarDicaProvedores();
   atualizarPainel();
 }
 
@@ -1472,6 +1520,7 @@ function formatStats(s){
   if(s.tokens) b.push(s.tokens+' tok');
   if(s.secs) b.push(s.secs.toFixed(1)+'s');
   if(s.tools) b.push(s.tools+' ferramenta'+(s.tools>1?'s':''));
+  if(s.handoff) b.push('assumiu de '+s.handoff+(s.handoffCego?' SEM histórico':''));
   return b.join(' · ');
 }
 
@@ -1714,8 +1763,17 @@ async function sendMessage(){
   }
   const c=conversations.find(x=>x.id===activeId);
   if(c.sessionID && (c.model!==currentModel || c.agent!==currentAgent)){
-    DIAG.add('modelo/agente mudou -> nova sessao');
-    c.sessionID=null;
+    // Trocar de modelo no meio de um projeto nao pode custar o projeto.
+    const okM = (c.model!==currentModel) ? await trocarModeloDaSessao(c, currentModel) : true;
+    const okA = (c.agent!==currentAgent) ? await trocarAgenteDaSessao(c, currentAgent) : true;
+    if(okM && okA){
+      DIAG.add('modelo/agente trocado NA sessao (historico preservado)');
+    }else{
+      DIAG.add('troca na sessao falhou -> sessao nova, historico perdido');
+      showToast('Não consegui trocar dentro da conversa atual. Começando uma sessão nova — '+
+                'o que já tinha sido feito não vai junto.','warn',9000);
+      c.sessionID=null;
+    }
   }
   c.agent=currentAgent; c.model=currentModel;
 
@@ -1738,8 +1796,10 @@ async function sendMessage(){
   await rodar(c, full, new Set([currentModel]));
 }
 
-function mostrarBotoesFallback(bubble, c, texto, tentados){
-  const proximo = proximoModeloDisponivel(tentados);
+function mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins){
+  const proximo = proximoModeloDisponivel(tentados, provedoresRuins);
+  const mAnt = models.find(x=>x.providerID+'/'+x.id===currentModel);
+  const rotuloAnterior = mAnt ? (mAnt.name||mAnt.id) : (currentModel||'o modelo anterior');
   const bar = document.createElement('div');
   bar.className = 'retry-bar';
 
@@ -1747,14 +1807,17 @@ function mostrarBotoesFallback(bubble, c, texto, tentados){
     const btnProx = document.createElement('button');
     btnProx.className = 'retry-btn primary';
     btnProx.textContent = '↻ Tentar com ' + rotuloModelo(proximo);
-    btnProx.addEventListener('click', ()=>{
+    btnProx.addEventListener('click', async ()=>{
       if(isStreaming) return;
+      btnProx.disabled = true;
+      const manteve = await trocarModeloDaSessao(c, proximo);
+      if(!manteve) c.sessionID = null;
       selecionarModeloProgramatico(proximo);
       c.model = proximo;
-      c.sessionID = null;
       tentados.add(proximo);
       bubble.closest('.msg-block')?.remove();
-      rodar(c, texto, tentados);
+      rodar(c, texto, tentados, provedoresRuins,
+        manteve ? { modeloAnterior: rotuloAnterior, ferramentas: 0, semHistorico: false } : null);
     });
     bar.appendChild(btnProx);
   }
@@ -1768,7 +1831,7 @@ function mostrarBotoesFallback(bubble, c, texto, tentados){
   bubble.appendChild(bar);
 }
 
-async function rodar(c, texto, tentados = new Set()){
+async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set(), retomada = null){
   const bubble=appendMsgEl('assistant','');
   bubble.classList.add('streaming');
   isStreaming=true; sendBtn.disabled=true; sendBtn.style.display='none'; stopBtn.style.display='flex';
@@ -1776,7 +1839,9 @@ async function rodar(c, texto, tentados = new Set()){
 
   const ctrl=new AbortController(); currentCtrl=ctrl;
   const t0=performance.now();
-  let acumulado='', ferramentas=0, primeiro=true, encerrou=false;
+  // As ferramentas do modelo anterior contam: o rodape da mensagem deve
+  // mostrar o trabalho inteiro, nao so a ultima perna dele.
+  let acumulado='', ferramentas=(retomada&&retomada.ferramentas)||0, primeiro=true, encerrou=false;
   let tentativas=0, ultimaAtividade=Date.now(), motivoAborto=null;
   const tInicio=Date.now();
   let ultimoByte=Date.now();
@@ -1784,6 +1849,11 @@ async function rodar(c, texto, tentados = new Set()){
   let falhouPorProvedor=false;
   const modeloAtualObj = models.find(x=>x.providerID+'/'+x.id===currentModel);
   const nomeModeloAtual = modeloAtualObj ? (modeloAtualObj.name||modeloAtualObj.id) : (currentModel||'');
+  const provedorAtual = modeloAtualObj ? (modeloAtualObj.providerID||'') : '';
+  // Marcar o provedor, e nao so o modelo, e o que faz a proxima tentativa
+  // sair de la. So prefere outro provedor, nunca exclui: se nao houver
+  // alternativa, ele volta a lista normal em vez de travar.
+  const marcarProvedor = ()=>{ if(provedorAtual) provedoresRuins.add(provedorAtual); };
 
   function pintarEspera(){
     if(!primeiro || encerrou) return;
@@ -1855,21 +1925,35 @@ async function rodar(c, texto, tentados = new Set()){
       return true;
     }
 
+    // A sessao atual ja contem a pergunta e o trabalho anterior?
+    //
+    // So numa retomada em que a troca de modelo DEU CERTO. Se a troca
+    // falhou, houve retomada mas a sessao e nova e esta vazia — mandar
+    // "continue de onde parou" para uma sessao vazia e pior que repetir a
+    // pergunta: o modelo recebe uma ordem sobre um trabalho que ele nao
+    // enxerga. Nesse caso o texto original e o certo.
+    let sessaoTemHistorico = !!retomada && !retomada.semHistorico;
+
     async function enviarPrompt(){
+      const corpo = sessaoTemHistorico
+        ? { text: textoDeRetomada(retomada && retomada.modeloAnterior) }
+        : { text: texto };
       const pr=await ocFetch('/api/session/'+encodeURIComponent(c.sessionID)+'/prompt',{
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ text: texto })
+        body:JSON.stringify(corpo)
       });
-      DIAG.add('POST prompt -> HTTP '+pr.status);
+      DIAG.add('POST prompt'+(sessaoTemHistorico?' (retomada)':'')+' -> HTTP '+pr.status);
       if((pr.status===404||pr.status===400) && !recriou){
         recriou=true;
-        DIAG.add('sessao morta, recriando');
+        DIAG.add('sessao morta, recriando -> historico perdido');
+        sessaoTemHistorico = false;
         c.sessionID=await criarSessao(c);
         return enviarPrompt();
       }
       if(!pr.ok){
         const t=await pr.text().catch(()=>'');
         falhouPorProvedor = pr.status === 429 || pr.status >= 500;
+        if(falhouPorProvedor) marcarProvedor();
         throw new Error('prompt recusado (HTTP '+pr.status+') '+t.slice(0,200));
       }
     }
@@ -1946,22 +2030,26 @@ async function rodar(c, texto, tentados = new Set()){
 
           if(tipo==='session.retry.scheduled'){
             tentativas++;
-            const cota = d.status===429 || /quota|rate.?limit|429/i.test(JSON.stringify(d||{}));
+            const causa = classificarFalha(d);
+            DIAG.add('retry '+tentativas+' -> '+causa.tipo);
             rotulo='<div class="tool-line"><span class="tk">'+ICON.recarregar+'</span> '+
-              (cota?'cota do provedor estourada':'provedor recusou')+', tentativa '+tentativas+' de 3…</div>';
+              causa.rotulo+', tentativa '+tentativas+' de 3…</div>';
             pintarEspera();
             if(tentativas>=3){
               falhouPorProvedor = true;
-              throw new Error(cota
-                ? 'a cota deste modelo ('+nomeModeloAtual+') no provedor acabou.'
-                : 'o provedor do modelo ('+nomeModeloAtual+') recusou 3 vezes seguidas.');
+              marcarProvedor();
+              throw new Error(nomeModeloAtual+': '+causa.frase);
             }
             continue;
           }
 
           if(tipo==='session.execution.failed' || tipo==='session.step.failed' || tipo==='session.error'){
             falhouPorProvedor = true;
-            throw new Error((d.error&&d.error.message) || d.message || 'a execução falhou no servidor');
+            marcarProvedor();
+            const causaExec = classificarFalha(d);
+            DIAG.add('execucao falhou -> '+causaExec.tipo);
+            throw new Error((d.error&&d.error.message) || d.message ||
+              (nomeModeloAtual+': '+causaExec.frase));
           }
           if(tipo==='session.execution.interrupted'){ encerrou=true; break; }
           if(tipo==='session.idle' || tipo==='session.execution.succeeded'){ encerrou=true; break; }
@@ -1989,7 +2077,11 @@ async function rodar(c, texto, tentados = new Set()){
       modelName: nomeModeloAtual,
       tokens: limpo?Math.ceil(limpo.length/CHARS_PER_TOKEN):0,
       secs:(performance.now()-t0)/1000,
-      tools: ferramentas
+      tools: ferramentas,
+      // Fica no rodape da mensagem para sempre. Se um dia a resposta sair
+      // estranha, voce consegue ver que ela teve duas maos.
+      handoff: retomada ? retomada.modeloAnterior : null,
+      handoffCego: retomada ? !!retomada.semHistorico : false
     };
     c.messages.push({role:'assistant',content:limpo,ts:Date.now(),stats});
     touchConvo(c); saveConvos(); renderConvList(convSearch.value.trim());
@@ -2004,31 +2096,41 @@ async function rodar(c, texto, tentados = new Set()){
       bubble.innerHTML=renderMarkdown(parcial+nota);
       enhanceBubble(bubble);
       if(parcial){ c.messages.push({role:'assistant',content:parcial,ts:Date.now()}); touchConvo(c); saveConvos(); }
-      else { mostrarBotoesFallback(bubble, c, texto, tentados); }
+      else { mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins); }
     } else {
       clearInterval(vigia);
       if(autoFallback && falhouPorProvedor && !acumulado.trim() && tentados.size < MAX_FALLBACK){
-        const prox = proximoModeloDisponivel(tentados);
+        const prox = proximoModeloDisponivel(tentados, provedoresRuins);
         if(prox){
           const mObjProx = models.find(x=>x.providerID+'/'+x.id===prox);
           const proxEhPago = mObjProx ? !ehGratis(mObjProx) : false;
           DIAG.add('auto-fallback -> '+prox+(proxEhPago?' (pago)':''));
+          const emTrabalho = ferramentas>0;
           showToast((proxEhPago
               ? 'Trocando para '+rotuloModelo(prox)+' — isso consome crédito do provedor.'
-              : 'Modelo indisponível. Trocando automaticamente para '+rotuloModelo(prox)+'…'),
-            'warn', proxEhPago?7000:4000);
+              : 'Modelo indisponível. Trocando automaticamente para '+rotuloModelo(prox)+'…')
+              + (emTrabalho ? ' Ele assume com o histórico do trabalho em andamento.' : ''),
+            'warn', (proxEhPago||emTrabalho)?8000:4000);
+          // A ordem importa: trocar NA sessao antes de mexer em qualquer
+          // outra coisa. So se isso falhar e que a sessao e sacrificada.
+          const manteve = await trocarModeloDaSessao(c, prox);
+          if(!manteve){
+            DIAG.add('nao consegui trocar na sessao -> sessao nova');
+            c.sessionID = null;
+          }
           bubble.closest('.msg-block')?.remove();
           selecionarModeloProgramatico(prox);
           c.model = prox;
-          c.sessionID = null;
           tentados.add(prox);
           if(currentCtrl===ctrl) currentCtrl=null;
-          return rodar(c, texto, tentados);
+          return rodar(c, texto, tentados, provedoresRuins,
+            { modeloAnterior: nomeModeloAtual, ferramentas: ferramentas,
+              semHistorico: !manteve });
         }
       }
       bubble.innerHTML=renderMarkdown('**Erro ao falar com o OpenCode:**\n\n'+e.message);
       enhanceBubble(bubble);
-      mostrarBotoesFallback(bubble, c, texto, tentados);
+      mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins);
     }
   }finally{
     clearInterval(vigia);
@@ -2130,23 +2232,6 @@ turboCheck.addEventListener('change',()=>{
 fallbackCheck.addEventListener('change',()=>{
   autoFallback=fallbackCheck.checked; localStorage.setItem('chatpc_fallback',String(autoFallback));
   fallbackStatus.textContent=autoFallback?'ON':'OFF'; fallbackStatus.className=autoFallback?'on':'';
-});
-
-provGratisInput.addEventListener('change',()=>{
-  const lista = lerProvedoresGratis(provGratisInput.value);
-  if(!lista.length){
-    // Campo vazio trataria TODO modelo sem "free" no nome como pago,
-    // inclusive o Ollama. Melhor devolver o padrao e avisar.
-    provedoresGratis = PROV_GRATIS_PADRAO.slice();
-    provGratisInput.value = provedoresGratis.join(', ');
-    showToast('Lista vazia — voltei para o padrão.','warn',5000);
-  } else {
-    provedoresGratis = lista;
-  }
-  localStorage.setItem('chatpc_prov_gratis', provedoresGratis.join(','));
-  // O que e gratis mudou, entao a ordem e os rotulos mudam junto.
-  localStorage.removeItem('chatpc_model');
-  renderizarModelos();
 });
 
 selPrioridade.addEventListener('change',()=>{
@@ -2272,9 +2357,6 @@ function init(){
   darkMode=(localStorage.getItem('chatpc_dark')||'1')==='1';
   turboMode=localStorage.getItem('chatpc_turbo')!=='false';
   autoFallback=localStorage.getItem('chatpc_fallback')!=='false';
-  const provSalvos=localStorage.getItem('chatpc_prov_gratis');
-  provedoresGratis=provSalvos ? lerProvedoresGratis(provSalvos) : PROV_GRATIS_PADRAO.slice();
-  if(!provedoresGratis.length) provedoresGratis=PROV_GRATIS_PADRAO.slice();
   prioridadeModelos=localStorage.getItem('chatpc_prioridade')||'pagas';
   // Quem ja tinha desligado "escalar para pagos" na versao anterior continua
   // sem pagar nada: aquele desligado vira "somente gratuitas".
@@ -2292,8 +2374,6 @@ function init(){
   fallbackCheck.checked=autoFallback;
   fallbackStatus.textContent=autoFallback?'ON':'OFF'; fallbackStatus.className=autoFallback?'on':'';
   selPrioridade.value=prioridadeModelos;
-  provGratisInput.value=provedoresGratis.join(', ');
-  atualizarDicaProvedores();
   applyZoom(); applyDark();
   renderConvList(); renderMessages(true);
 
