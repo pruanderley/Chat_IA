@@ -449,6 +449,16 @@ select:focus,input:focus{border-color:var(--muted)}
   border:1px solid var(--line);
 }
 .att-chip.stripped{opacity:.6}
+.att-img{
+  max-width:260px;max-height:200px;width:auto;height:auto;display:block;
+  border:1px solid var(--line);border-radius:var(--r-field);object-fit:contain;
+  background:var(--panel);
+}
+.file-chip-inp img.mini{
+  width:26px;height:26px;object-fit:cover;border-radius:3px;
+  border:1px solid var(--line);flex-shrink:0;
+}
+@media(max-width:768px){ .att-img{max-width:min(78vw,300px);max-height:240px} }
 
 .typing-ind{display:flex;align-items:center;gap:5px;padding:3px 0}
 .tdot{width:5px;height:5px;border-radius:50%;background:var(--faint);animation:tb 1.2s infinite ease-in-out}
@@ -707,7 +717,7 @@ select:focus,input:focus{border-color:var(--muted)}
     <div id="attach-preview-row"></div>
     <div id="input-row">
       <input type="file" id="file-inp" multiple style="display:none"
-        accept=".txt,.md,.html,.htm,.css,.js,.py,.json,.csv,.xml,.yml,.yaml,.java,.c,.cpp,.ts,.jsx,.tsx,.sh,.log,.ini,.conf,.sql,.php,.rb,.go,.rs,.kt,.swift">
+        accept=".txt,.md,.html,.htm,.css,.js,.py,.json,.csv,.xml,.yml,.yaml,.java,.c,.cpp,.ts,.jsx,.tsx,.sh,.log,.ini,.conf,.sql,.php,.rb,.go,.rs,.kt,.swift,.png,.jpg,.jpeg,.gif,.webp,.bmp,.heic,.heif,.avif,image/*">
       <button class="inp-btn" id="attach-btn" title="Anexar arquivo de texto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
       <button class="inp-btn" id="mic-btn" title="Gravar voz"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg></button>
       <textarea id="prompt" rows="1" placeholder="Mensagem… (Enter = nova linha · Ctrl+Enter envia)"></textarea>
@@ -1534,6 +1544,14 @@ function appendMsgEl(role,content,scroll=true,attachments=[],idx=null,ts=null,st
   if(attachments.length){
     const ar=document.createElement('div'); ar.className='att-row';
     attachments.forEach(a=>{
+      if(a && typeof a==='object' && a.tipo==='imagem' && a.miniatura){
+        const fig=document.createElement('img');
+        fig.className='att-img'; fig.src=a.miniatura;
+        fig.alt=a.name||'imagem'; fig.title=a.name||'';
+        fig.loading='lazy';
+        ar.appendChild(fig);
+        return;
+      }
       const chip=document.createElement('div'); chip.className='att-chip';
       chip.innerHTML=ICON.arquivo+'<span></span>';
       chip.lastChild.textContent=(typeof a==='string'?a:(a&&a.name?a.name:'arquivo'));
@@ -1710,6 +1728,23 @@ function updateCharCounter(){
 }
 promptEl.addEventListener('input',updateCharCounter);
 
+// Colar print e o jeito natural de mandar uma tela de erro ou o display de
+// uma Bitaxe. Sem isto a imagem da area de transferencia era descartada em
+// silencio e so o texto entrava.
+promptEl.addEventListener('paste', async e=>{
+  const itens = (e.clipboardData && e.clipboardData.items) || [];
+  const fotos = [];
+  for(const it of itens){
+    if(it.kind==='file' && /^image\//i.test(it.type||'')){
+      const f = it.getAsFile();
+      if(f) fotos.push(f);
+    }
+  }
+  if(!fotos.length) return;     // colagem de texto segue o caminho normal
+  e.preventDefault();
+  await ingestFiles(fotos);
+});
+
 async function criarSessao(c){
   const body={ title: c.title.slice(0,60) };
   if(currentAgent) body.agent=currentAgent;
@@ -1778,12 +1813,22 @@ async function sendMessage(){
   c.agent=currentAgent; c.model=currentModel;
 
   const files=attachedFiles.slice();
+  const imagens = files.filter(f=>f.tipo==='imagem');
+  const textos  = files.filter(f=>f.tipo!=='imagem');
   let full=text;
-  files.forEach(f=>{ full+=`\n\n--- Arquivo: ${f.name}${f.truncated?' (truncado)':''} ---\n${f.content}`; });
+  textos.forEach(f=>{ full+=`\n\n--- Arquivo: ${f.name}${f.truncated?' (truncado)':''} ---\n${f.content}`; });
+
+  // A foto NAO entra no texto: vai no campo files da API, como media. Se
+  // fosse concatenada aqui o modelo receberia base64 como se fosse prosa.
+  const anexos = imagens.map(f=>({ uri:f.dataUrl, name:f.name }));
 
   c.messages.push({
-    role:'user', content:full, displayText:text||'(arquivo anexado)',
-    attachments:files.map(f=>f.name), ts:Date.now()
+    role:'user', content:full, displayText:text||(imagens.length?'(imagem)':'(arquivo anexado)'),
+    // So a miniatura e guardada: a foto inteira em base64 encheria a cota
+    // do localStorage e comecaria a derrubar conversas antigas.
+    attachments:files.map(f=> f.tipo==='imagem'
+      ? { name:f.name, tipo:'imagem', miniatura:f.miniatura }
+      : f.name), ts:Date.now()
   });
   if(c.title==='Nova conversa'){
     const t=(text||files[0]?.name||'Conversa').replace(/\s+/g,' ').trim();
@@ -1793,10 +1838,10 @@ async function sendMessage(){
   promptEl.value=''; attachedFiles=[]; renderAttachPreview(); updateCharCounter();
 
   lastPromptContext = { cId: c.id, text: full };
-  await rodar(c, full, new Set([currentModel]));
+  await rodar(c, full, new Set([currentModel]), new Set(), null, anexos);
 }
 
-function mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins){
+function mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins, anexos){
   const proximo = proximoModeloDisponivel(tentados, provedoresRuins);
   const mAnt = models.find(x=>x.providerID+'/'+x.id===currentModel);
   const rotuloAnterior = mAnt ? (mAnt.name||mAnt.id) : (currentModel||'o modelo anterior');
@@ -1817,7 +1862,8 @@ function mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins){
       tentados.add(proximo);
       bubble.closest('.msg-block')?.remove();
       rodar(c, texto, tentados, provedoresRuins,
-        manteve ? { modeloAnterior: rotuloAnterior, ferramentas: 0, semHistorico: false } : null);
+        manteve ? { modeloAnterior: rotuloAnterior, ferramentas: 0, semHistorico: false } : null,
+        anexos);
     });
     bar.appendChild(btnProx);
   }
@@ -1831,7 +1877,7 @@ function mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins){
   bubble.appendChild(bar);
 }
 
-async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set(), retomada = null){
+async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set(), retomada = null, anexos = []){
   const bubble=appendMsgEl('assistant','');
   bubble.classList.add('streaming');
   isStreaming=true; sendBtn.disabled=true; sendBtn.style.display='none'; stopBtn.style.display='flex';
@@ -1938,6 +1984,9 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
       const corpo = sessaoTemHistorico
         ? { text: textoDeRetomada(retomada && retomada.modeloAnterior) }
         : { text: texto };
+      // Numa retomada a sessao ja recebeu a imagem; reenviar duplicaria o
+      // anexo e o custo. So vai junto quando a sessao ainda nao a tem.
+      if(!sessaoTemHistorico && anexos && anexos.length) corpo.files = anexos;
       const pr=await ocFetch('/api/session/'+encodeURIComponent(c.sessionID)+'/prompt',{
         method:'POST', headers:{'Content-Type':'application/json'},
         body:JSON.stringify(corpo)
@@ -2096,10 +2145,12 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
       bubble.innerHTML=renderMarkdown(parcial+nota);
       enhanceBubble(bubble);
       if(parcial){ c.messages.push({role:'assistant',content:parcial,ts:Date.now()}); touchConvo(c); saveConvos(); }
-      else { mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins); }
+      else { mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins, anexos); }
     } else {
       clearInterval(vigia);
-      if(autoFallback && falhouPorProvedor && !acumulado.trim() && tentados.size < MAX_FALLBACK){
+      const ehFaltaDeVisao = /does not support image|image input|unsupported image|no vision/i.test(e.message||'');
+      if(autoFallback && falhouPorProvedor && !ehFaltaDeVisao &&
+         !acumulado.trim() && tentados.size < MAX_FALLBACK){
         const prox = proximoModeloDisponivel(tentados, provedoresRuins);
         if(prox){
           const mObjProx = models.find(x=>x.providerID+'/'+x.id===prox);
@@ -2125,12 +2176,29 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
           if(currentCtrl===ctrl) currentCtrl=null;
           return rodar(c, texto, tentados, provedoresRuins,
             { modeloAnterior: nomeModeloAtual, ferramentas: ferramentas,
-              semHistorico: !manteve });
+              semHistorico: !manteve },
+            anexos);
         }
       }
-      bubble.innerHTML=renderMarkdown('**Erro ao falar com o OpenCode:**\n\n'+e.message);
+      // "this model does not support image input" nao e falha de conexao
+      // nem de cota: e escolha de modelo. Dito cru, manda voce procurar
+      // defeito no lugar errado.
+      const semVisao = /does not support image|image input|unsupported image|no vision/i.test(e.message||'');
+      if(semVisao){
+        const vis = models.filter(m=>modeloVeImagem(m)===true)
+                          .map(m=>m.name||m.id).slice(0,3);
+        bubble.innerHTML=renderMarkdown(
+          '**Este modelo não lê imagens.**\n\n'+
+          'O texto chegou, mas a foto não: '+escapeHtml(nomeModeloAtual)+' só aceita texto. '+
+          'Troque o modelo em Ajustes e envie de novo.'+
+          (vis.length ? '\n\nNesta lista enxergam imagem: '+vis.join(', ')+'.'
+                      : '\n\nNenhum modelo da sua lista declara visão. O Gemini tem camada '+
+                        'grátis e lê imagem: conecte com `/connect` no terminal.'));
+      }else{
+        bubble.innerHTML=renderMarkdown('**Erro ao falar com o OpenCode:**\n\n'+e.message);
+      }
       enhanceBubble(bubble);
-      mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins);
+      mostrarBotoesFallback(bubble, c, texto, tentados, provedoresRuins, anexos);
     }
   }finally{
     clearInterval(vigia);
@@ -2143,16 +2211,143 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
   }
 }
 
+// ============================================================
+//  IMAGENS
+//
+//  O OpenCode aceita anexo como  files: [{uri, name}]  e o uri so pode ser
+//  file: absoluto ou data:  — http/https nao servem. Entao a foto vai
+//  embutida em base64.
+//
+//  Limites do servidor (padrao): 2000x2000 px e 5 MiB contando SO o base64,
+//  nao a data: URL inteira. Uma foto de celular estoura os dois com folga,
+//  entao o redimensionamento acontece aqui, no navegador, antes de sair.
+//  Fazer isso aqui tambem economiza a subida pelo tunel.
+//
+//  O servidor detecta o formato pelos BYTES, nao pelo nome: renomear .bmp
+//  para .png nao resolve nada. Por isso a imagem passa por um canvas, que
+//  reescreve os bytes de verdade — e de quebra isso faz BMP, HEIC e AVIF
+//  funcionarem, desde que o navegador saiba decodificar.
+// ============================================================
+const LIMITE_B64 = 4.5 * 1024 * 1024;   // folga sobre os 5 MiB do servidor
+const LADO_MAX   = 2000;                // igual ao max_width/max_height padrao
+const IMG_MAX_FONTE = 20 * 1024 * 1024; // o servidor recusa acima de 20 MiB
+
+function ehImagem(f){
+  return /^image\//i.test(f.type||'') ||
+         /\.(png|jpe?g|gif|webp|bmp|heic|heif|avif)$/i.test(f.name||'');
+}
+function bytesB64(dataUrl){
+  const v = String(dataUrl||'').indexOf(',');
+  return v < 0 ? 0 : dataUrl.length - v - 1;
+}
+function lerComoDataUrl(file){
+  return new Promise((ok,erro)=>{
+    const r=new FileReader();
+    r.onload=()=>ok(r.result); r.onerror=()=>erro(new Error('falha ao ler'));
+    r.readAsDataURL(file);
+  });
+}
+function carregarImg(dataUrl){
+  return new Promise((ok,erro)=>{
+    const i=new Image();
+    i.onload=()=>ok(i); i.onerror=()=>erro(new Error('formato nao reconhecido'));
+    i.src=dataUrl;
+  });
+}
+function pintar(img, larg, alt, tipo, q, fundo){
+  const cv=document.createElement('canvas');
+  cv.width=Math.max(1,Math.round(larg)); cv.height=Math.max(1,Math.round(alt));
+  const cx=cv.getContext('2d');
+  if(fundo){ cx.fillStyle=fundo; cx.fillRect(0,0,cv.width,cv.height); }
+  cx.drawImage(img,0,0,cv.width,cv.height);
+  return cv.toDataURL(tipo, q);
+}
+
+async function prepararImagem(file){
+  if(file.size > IMG_MAX_FONTE)
+    throw new Error('acima de 20 MB — o servidor recusa antes de olhar');
+
+  const original = await lerComoDataUrl(file);
+  const img = await carregarImg(original);
+  const lArg = img.naturalWidth || img.width, lAlt = img.naturalHeight || img.height;
+  const jaEhAceito = /^data:image\/(png|jpeg|gif|webp);/i.test(original);
+
+  // Se ja cabe e ja e um formato que o modelo recebe, nao mexe. Reescrever
+  // custaria qualidade a toa — e num GIF custaria a animacao, porque o
+  // canvas so enxerga o primeiro quadro.
+  let dataUrl = null, obs = '';
+  if(jaEhAceito && lArg<=LADO_MAX && lAlt<=LADO_MAX && bytesB64(original)<=LIMITE_B64){
+    dataUrl = original;
+  }else{
+    const temAlfa = /^data:image\/(png|webp|gif);/i.test(original);
+    let esc = Math.min(1, LADO_MAX/Math.max(lArg,lAlt,1));
+    for(let volta=0; volta<7 && !dataUrl; volta++){
+      const w=lArg*esc, h=lAlt*esc;
+      if(temAlfa){
+        const png = pintar(img,w,h,'image/png');
+        if(bytesB64(png)<=LIMITE_B64){ dataUrl=png; break; }
+      }
+      for(const q of [0.92,0.82,0.7,0.6]){
+        const jpg = pintar(img,w,h,'image/jpeg',q,'#ffffff');
+        if(bytesB64(jpg)<=LIMITE_B64){ dataUrl=jpg; break; }
+      }
+      if(!dataUrl) esc *= 0.75;
+    }
+    if(!dataUrl) throw new Error('não consegui reduzir o suficiente');
+    const virou = dataUrl.slice(5, dataUrl.indexOf(';')).replace('image/','');
+    const encolheu = Math.round(esc*100);
+    obs = (encolheu<100 ? encolheu+'% do tamanho' : 'reencodado') + ', ' + virou;
+  }
+
+  // Miniatura separada e pequena: e ela que vai para o localStorage junto
+  // com a conversa. Guardar a foto inteira ali enche a cota em poucas
+  // mensagens e comeca a derrubar conversas antigas.
+  const escM = Math.min(1, 240/Math.max(lArg,lAlt,1));
+  const miniatura = pintar(img, lArg*escM, lAlt*escM, 'image/jpeg', 0.6, '#ffffff');
+
+  return { name:file.name, tipo:'imagem', dataUrl, miniatura,
+           largura:lArg, altura:lAlt, obs };
+}
+
+// Nem todo modelo enxerga imagem, e o erro que volta quando nao enxerga e
+// seco demais. Esta checagem e proposital conservadora: so responde false
+// quando o catalogo diz claramente que nao; no desconhecido devolve null e
+// deixa passar, em vez de bloquear por palpite.
+function modeloVeImagem(m){
+  if(!m) return null;
+  const txt = JSON.stringify(m).toLowerCase();
+  if(/"(vision|image|images|multimodal|attachment)"\s*:\s*true/.test(txt))  return true;
+  if(/"(input|modalities|inputmodalities)"\s*:\s*\[[^\]]*"image"/.test(txt)) return true;
+  if(/"(vision|image|images|multimodal|attachment)"\s*:\s*false/.test(txt)) return false;
+  return null;
+}
+
 // ===== ANEXOS =====
 async function ingestFiles(lista){
+  let entrouImagem=false;
   for(const f of Array.from(lista)){
     try{
+      if(ehImagem(f)){
+        const im = await prepararImagem(f);
+        attachedFiles.push(im); entrouImagem=true;
+        showToast(f.name+' anexada'+(im.obs?' ('+im.obs+')':''),'ok',2600);
+        continue;
+      }
       if(f.size>5*1024*1024){ showToast(`${f.name}: acima de 5MB.`,'warn'); continue; }
       let t=await f.text(), tr=false;
       if(t.length>MAX_FILE_CHARS){ t=t.slice(0,MAX_FILE_CHARS); tr=true; }
-      attachedFiles.push({name:f.name,content:t,truncated:tr});
+      attachedFiles.push({name:f.name,content:t,truncated:tr,tipo:'texto'});
       showToast(`${f.name} anexado${tr?' (truncado)':''}`,tr?'warn':'ok',2000);
-    }catch(e){ showToast(`Não consegui ler ${f.name}.`,'error'); }
+    }catch(e){
+      showToast('Não consegui usar '+f.name+': '+e.message,'error',6000);
+    }
+  }
+  if(entrouImagem){
+    const m = models.find(x=>x.providerID+'/'+x.id===currentModel);
+    if(modeloVeImagem(m)===false){
+      showToast('O modelo '+((m&&(m.name||m.id))||'atual')+' não lê imagens. '+
+                'Troque em Ajustes por um com visão (o Gemini lê) antes de enviar.','warn',10000);
+    }
   }
   renderAttachPreview(); updateCharCounter();
 }
@@ -2160,8 +2355,17 @@ function renderAttachPreview(){
   attachPreview.innerHTML='';
   attachedFiles.forEach((f,i)=>{
     const chip=document.createElement('div'); chip.className='file-chip-inp';
-    const n=document.createElement('span'); n.innerHTML=ICON.arquivo+'<span></span>';
-    n.lastChild.textContent=f.name+(f.truncated?' (truncado)':'');
+    const n=document.createElement('span');
+    if(f.tipo==='imagem' && f.miniatura){
+      n.style.display='inline-flex'; n.style.alignItems='center'; n.style.gap='6px';
+      const mini=document.createElement('img'); mini.className='mini';
+      mini.src=f.miniatura; mini.alt=f.name;
+      const rot=document.createElement('span'); rot.textContent=f.name;
+      n.appendChild(mini); n.appendChild(rot);
+    }else{
+      n.innerHTML=ICON.arquivo+'<span></span>';
+      n.lastChild.textContent=f.name+(f.truncated?' (truncado)':'');
+    }
     const x=document.createElement('span'); x.className='rx'; x.textContent='✕';
     x.addEventListener('click',()=>{ attachedFiles.splice(i,1); renderAttachPreview(); updateCharCounter(); });
     chip.appendChild(n); chip.appendChild(x); attachPreview.appendChild(chip);
