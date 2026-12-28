@@ -899,6 +899,15 @@ const DIAG={
       'fallback : '+(autoFallback?'ON':'OFF'),
       'priorid. : '+prioridadeModelos,
       'navegador: '+navigator.userAgent,
+      '',
+      '--- visao por modelo (ve / cego / ? = catalogo nao diz) ---',
+      models.map(m=>{
+        const v=modeloVeImagem(m);
+        return '  '+(v===true?'ve  ':v===false?'cego':'?   ')+' '+m.providerID+'/'+m.id;
+      }).join('\n') || '  (nenhum modelo carregado)',
+      '',
+      '--- como o servidor descreve um modelo ---',
+      '  '+JSON.stringify(models[0]||{}).slice(0,500),
       '', '--- ultimos eventos do SSE ---', ...this.linhas].join('\n');
   }
 };
@@ -2234,7 +2243,11 @@ const IMG_MAX_FONTE = 20 * 1024 * 1024; // o servidor recusa acima de 20 MiB
 
 function ehImagem(f){
   return /^image\//i.test(f.type||'') ||
-         /\.(png|jpe?g|gif|webp|bmp|heic|heif|avif)$/i.test(f.name||'');
+         // .jfif e .jpe sao JPEG com outro nome — o Windows salva assim ao
+         // arrastar imagem do navegador. Passou da primeira vez so porque o
+         // type do arquivo veio como image/jpeg; vindo de um drag sem type,
+         // teria sido lido como texto e viraria lixo na pergunta.
+         /\.(png|jpe?g|jfif|jpe|pjp|gif|webp|bmp|heic|heif|avif)$/i.test(f.name||'');
 }
 function bytesB64(dataUrl){
   const v = String(dataUrl||'').indexOf(',');
@@ -2344,9 +2357,21 @@ async function ingestFiles(lista){
   }
   if(entrouImagem){
     const m = models.find(x=>x.providerID+'/'+x.id===currentModel);
-    if(modeloVeImagem(m)===false){
-      showToast('O modelo '+((m&&(m.name||m.id))||'atual')+' não lê imagens. '+
-                'Troque em Ajustes por um com visão (o Gemini lê) antes de enviar.','warn',10000);
+    const ve = modeloVeImagem(m);
+    const nome = (m&&(m.name||m.id))||'atual';
+    if(ve===false){
+      showToast('O modelo '+nome+' não lê imagens. Troque em Ajustes por um '+
+                'com visão antes de enviar.','warn',10000);
+    }else if(ve===null && !window._avisouVisao){
+      // Por que avisar mesmo sem certeza: quando o modelo nao enxerga, o
+      // OpenCode NAO devolve erro. Ele troca a imagem por um bilhete de
+      // texto e a conversa segue como se nada tivesse acontecido — o agente
+      // fica caçando o arquivo no disco e gasta ferramenta à toa. Um aviso
+      // a mais custa uma linha; o silêncio custou uma sessão inteira.
+      window._avisouVisao = true;
+      showToast('O catálogo não diz se '+nome+' lê imagens. Se a resposta vier '+
+                'falando do nome do arquivo em vez do conteúdo, é porque ele não '+
+                'viu a foto: troque por um modelo com visão.','warn',11000);
     }
   }
   renderAttachPreview(); updateCharCounter();
