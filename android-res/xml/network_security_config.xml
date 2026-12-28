@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  POR QUE ESTE ARQUIVO EXISTE
+
+  Desde o Android 9 (API 28) o sistema bloqueia todo trafego http em texto
+  puro. Sem esta configuracao o aplicativo so conseguiria falar com o tunel
+  https, e nunca direto com o PC pela rede de casa.
+
+  Com ela, estando no mesmo wi-fi, voce aponta o app direto para
+  http://IP-DO-PC:4096 e dispensa o tunel: fica mais rapido, nao depende da
+  Cloudflare e nao usa internet.
+
+  O que isso significa na pratica: o aplicativo PODE fazer requisicoes http
+  sem criptografia. Como e voce quem digita o endereco do servidor em
+  Ajustes, isso so acontece onde voce mandar. Fora de casa continue usando
+  a URL https do tunel — ai o trafego vai cifrado.
+
+  O Android casa esta regra por nome de dominio e NAO aceita curinga, entao
+  nao da para escrever "192.168.*". Por isso a permissao e geral em vez de
+  uma lista de IPs que quebraria sozinha toda vez que o roteador trocasse o
+  numero do seu PC.
+-->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>

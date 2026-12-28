@@ -1,32 +1,52 @@
 # ============================================================
-#  SEGREDOS — NADA DISTO PODE SUBIR
+#  LISTA BRANCA: bloqueia TUDO e libera so o que o projeto precisa.
 #
-#  Os .bat contem:   set OPENCODE_SERVER_PASSWORD=...
-#  O config_lcc.json contem a senha de RPC da carteira.
+#  Por que invertido. Uma lista de bloqueio so protege do que voce ja
+#  previu: um config de mineracao, um bloco de notas com senha ou um
+#  .rar de backup largados nesta pasta passavam direto, porque ninguem
+#  tinha pensado neles. Aqui nada sobe a menos que esteja escrito abaixo.
 #
-#  Num repo publico isso entrega a senha do servidor que roda
-#  comandos e edita arquivos no seu PC. E o historico do git
-#  guarda para sempre, mesmo que voce apague o arquivo depois.
+#  Cada NIVEL de pasta precisa da propria linha: o git nao entra numa
+#  pasta bloqueada para ver o que ha dentro, entao liberar so o arquivo
+#  nao basta.
 #
-#  No GitHub Pages so precisam estar:
-#      index.html  manifest.json  sw.js  e os icones .png
+#  Para publicar um arquivo novo, acrescente a linha dele.
 # ============================================================
 
-*.bat
-opencode.jsonc
-.opencode/
+# Bloqueia tudo...
+*
 
-# mineracao e carteiras
-config_*.json
-*.conf
-wallet*
-*.dat
+# ...e libera apenas estes.
+!.gitignore
+!LEIA-ME-APK.md
 
-# diagnostico (pode conter endereco e versao do seu servidor)
-diagnostico.py
-chatpc-diagnostico.txt
+# --- o app em si (tambem e o que vai para o GitHub Pages) ---
+!index.html
+!manifest.json
+!sw.js
+!*.png
 
-# lixo do sistema
-Thumbs.db
-desktop.ini
-.DS_Store
+# marked, DOMPurify e highlight.js servidos da propria pasta, nao de CDN:
+# esta pagina guarda no localStorage a URL do tunel e a senha do servidor,
+# e um script de terceiro comprometido leria as duas.
+!vendor/
+!vendor/*.js
+
+# --- o que monta o APK ---
+!package.json
+!capacitor.config.json
+!assets/
+!assets/*.png
+!android-res/
+!android-res/xml/
+!android-res/xml/*.xml
+!.github/
+!.github/workflows/
+!.github/workflows/*.yml
+
+# NAO liberados de proposito, e nem precisam estar aqui:
+#   android/        gerado pelo "cap add android" a cada build
+#   node_modules/   gerado pelo "npm install"
+#   www/            copia temporaria montada durante o build
+#   *.bat           rodam no seu PC
+#   opencode.jsonc  mora no global, fora desta pasta

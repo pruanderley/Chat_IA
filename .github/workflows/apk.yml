@@ -1,0 +1,133 @@
+# ============================================================
+#  Chat PC — monta o APK
+#
+#  Roda sozinho a cada mudanca no app, e tambem pelo botao
+#  "Run workflow" na aba Actions.
+#
+#  As versoes abaixo nao sao aleatorias: sao a combinacao que o
+#  Capacitor 8 documenta como testada (JDK 21 + AGP 8.13 +
+#  Gradle 8.14.3 + compileSdk 36). Trocar uma peca sozinha e a
+#  causa mais comum de build quebrado.
+# ============================================================
+name: Montar APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'manifest.json'
+      - 'sw.js'
+      - 'vendor/**'
+      - 'assets/**'
+      - 'android-res/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - '.github/workflows/apk.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # O Gradle do Capacitor 8 compila com Java 21. Com JDK 17 o build
+      # morre em "invalid source release: 21".
+      - name: JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Juntar os arquivos do app em www/
+        run: |
+          set -e
+          rm -rf www && mkdir -p www
+          cp index.html manifest.json sw.js www/
+          cp -r vendor www/
+          cp icon-192.png icon-512.png icon-maskable-512.png apple-touch-icon.png www/
+          echo "--- conteudo de www/ ---"
+          ls -la www www/vendor
+
+      - name: Instalar o Capacitor
+        run: npm install
+
+      - name: Criar o projeto Android
+        run: |
+          set -e
+          rm -rf android
+          npx cap add android
+
+      - name: Liberar http na rede local
+        run: |
+          set -e
+          mkdir -p android/app/src/main/res/xml
+          cp android-res/xml/network_security_config.xml android/app/src/main/res/xml/
+          python3 - <<'PY'
+          import io, re, sys
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = io.open(p, encoding='utf-8').read()
+          if 'networkSecurityConfig' in s:
+              print('ja estava aplicado'); sys.exit(0)
+          novo, n = re.subn(r'(<application\b)',
+                            r'\1\n        android:networkSecurityConfig="@xml/network_security_config"',
+                            s, count=1)
+          if n != 1:
+              # Falhar aqui e melhor que gerar um APK que nao conversa com
+              # o PC e so mostra "servidor nao respondeu" no celular.
+              print('ERRO: nao achei a tag <application> no manifest'); sys.exit(1)
+          io.open(p, 'w', encoding='utf-8').write(novo)
+          print('networkSecurityConfig aplicado')
+          PY
+          grep -n "networkSecurityConfig" android/app/src/main/AndroidManifest.xml
+
+      - name: Gerar icones
+        run: npx @capacitor/assets generate --android
+
+      - name: Sincronizar
+        run: npx cap sync android
+
+      - name: Compilar o APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Renomear
+        id: nome
+        run: |
+          set -e
+          ORIG=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
+          test -n "$ORIG"
+          NOVO="ChatPC-v${{ github.run_number }}.apk"
+          cp "$ORIG" "$NOVO"
+          echo "arquivo=$NOVO" >> $GITHUB_OUTPUT
+          ls -lh "$NOVO"
+
+      - name: Guardar como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatPC-apk
+          path: ${{ steps.nome.outputs.arquivo }}
+          retention-days: 90
+
+      # A Release da um link direto, que funciona para quem nao tem conta
+      # no GitHub — o artefato acima so baixa estando logado.
+      - name: Publicar a Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ github.run_number }}" \
+            "${{ steps.nome.outputs.arquivo }}" \
+            --title "Chat PC v${{ github.run_number }}" \
+            --notes "APK de depuracao, instalavel direto no celular. Instale permitindo 'fontes desconhecidas'." \
+            || gh release upload "v${{ github.run_number }}" "${{ steps.nome.outputs.arquivo }}" --clobber

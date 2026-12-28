@@ -1,0 +1,8 @@
+{
+  "appId": "br.com.chatpc.app",
+  "appName": "Chat PC",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http"
+  }
+}
