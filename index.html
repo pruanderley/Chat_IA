@@ -921,6 +921,7 @@ const DIAG={
       'agente   : '+(currentAgent||'?'),
       'fallback : '+(autoFallback?'ON':'OFF'),
       'priorid. : '+prioridadeModelos,
+      'origem   : '+location.origin+(window.Capacitor?'  (dentro do APK)':'  (navegador)'),
       'navegador: '+navigator.userAgent,
       '',
       '--- visao por modelo (ve / cego / ? = catalogo nao diz) ---',
@@ -1142,7 +1143,16 @@ function smartScroll(){
   });
 }
 
+// Oito avisos identicos empilhados cobrem a tela inteira e escondem
+// justamente o campo que voce precisa corrigir. Cada tentativa de conexao
+// repetia o mesmo texto.
+const _toastVistos = new Map();
 function showToast(msg, type='info', duration=4000){
+  const agora = Date.now();
+  const antes = _toastVistos.get(msg);
+  if(antes && agora - antes < 6000) return;
+  _toastVistos.set(msg, agora);
+  if(_toastVistos.size > 40) _toastVistos.clear();
   const c=$('toast-container'), t=document.createElement('div');
   t.className='toast'+(type!=='info'?' '+type:'');
   t.textContent=msg;
@@ -1241,7 +1251,23 @@ async function conectar(silencioso=false){
   }
 }
 
-function explicarFalha(msg){
+// "Failed to fetch" e a MESMA mensagem para dois problemas opostos: o
+// servidor recusou a origem (CORS), ou o endereco nao foi alcancado. O
+// navegador esconde a diferenca de proposito.
+//
+// Da para separar: uma sondagem em modo no-cors nao exige autorizacao de
+// origem. Se ELA passa, o servidor esta de pe e quem barrou foi o CORS.
+// Se ela tambem falha, o endereco nao foi alcancado. Sem cabecalho de
+// autenticacao, que o modo no-cors nao deixa enviar — e nem precisa, a
+// pergunta aqui e so "cheguei?".
+async function sondarAlcance(){
+  try{
+    await fetch(api('/api/info'), {mode:'no-cors', cache:'no-store'});
+    return 'cors';
+  }catch(e){ return 'rede'; }
+}
+
+async function explicarFalha(msg){
   if(checarLNA()){
     showToast('A página está em https e o endereço é da rede local. '+
       'O navegador bloqueia. Rode o iniciar-remoto.bat e cole aqui a URL do túnel.','error',12000);
@@ -1251,7 +1277,25 @@ function explicarFalha(msg){
     showToast('Senha incorreta. Ela aparece no terminal quando o opencode serve inicia, ou use a do .bat.','warn',9000);
     return;
   }
-  showToast('Servidor não respondeu. Rode o iniciar-chat-pc.bat, que sobe o opencode serve com o CORS certo.','warn',10000);
+
+  const origem = location.origin;
+  const noApp  = /^https?:\/\/localhost$/i.test(origem);   // dentro do APK
+  const onde   = await sondarAlcance();
+
+  if(onde === 'cors'){
+    // O servidor esta vivo e respondeu. Quem recusou foi a lista de origens.
+    showToast('O servidor está de pé e respondeu — ele é que não autoriza esta '+
+      'origem: ' + origem + '. No .bat, a linha do opencode precisa de '+
+      '--cors ' + origem + ' , e o servidor tem que ser REINICIADO depois: '+
+      'trocar o arquivo não muda o processo que já está rodando.','error',16000);
+    return;
+  }
+
+  showToast(noApp
+    ? 'Não alcancei este endereço a partir do aplicativo. Confira se a URL do '+
+      'túnel é a desta execução (ela muda toda vez) e se o PC está ligado.'
+    : 'Servidor não respondeu. Rode o iniciar-chat-pc.bat, que sobe o opencode '+
+      'serve com o CORS certo.','warn',11000);
 }
 
 // ===== SERVIDORES SALVOS + AVISO DE REDE LOCAL =====
