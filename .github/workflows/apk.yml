@@ -93,6 +93,13 @@ jobs:
       - name: Gerar icones
         run: npx @capacitor/assets generate --android
 
+      # O gerador poe o recuo de 16,7% nas DUAS camadas do icone adaptativo.
+      # Na de frente esta certo (zona de seguranca do recorte); na de fundo
+      # deixa um anel transparente de ~44% da area, e o launcher preenche
+      # esse vazio do jeito dele.
+      - name: Corrigir a camada de fundo do icone
+        run: python3 android-res/corrigir-icone.py
+
       - name: Sincronizar
         run: npx cap sync android
 

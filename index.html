@@ -41,6 +41,21 @@
   --sans:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
   --r-chip:3px; --r-field:6px; --r-sheet:12px;
   --measure:68ch;
+
+  /* AREA SEGURA — por que isto existe
+     No navegador quem segura a barra de status e o proprio navegador, e
+     nada disso aparecia. Dentro do APK nao: o Android 15 e 16 forcam o
+     desenho de ponta a ponta, o WebView ocupa a tela inteira e o cabecalho
+     vai parar DEBAIXO do relogio e dos icones do sistema.
+
+     Sao duas fontes porque uma sozinha falha: o Capacitor injeta
+     --safe-area-inset-* no documento, e o env() nativo erra os valores em
+     WebView antigo. A ordem resolve os dois casos, e o 0px no fim mantem
+     o layout correto no navegador, onde nenhuma das duas existe. */
+  --sg-topo:   var(--safe-area-inset-top,    env(safe-area-inset-top,    0px));
+  --sg-baixo:  var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --sg-esq:    var(--safe-area-inset-left,   env(safe-area-inset-left,   0px));
+  --sg-dir:    var(--safe-area-inset-right,  env(safe-area-inset-right,  0px));
 }
 [data-dark="1"]{
   --base:#0e1216; --surface:#151a20; --panel:#11161b; --panel-2:#1b2127;
@@ -66,7 +81,7 @@ body{
   width:272px;flex-shrink:0;background:var(--panel);
   border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;
 }
-#sidebar-top{padding:14px 14px 12px;flex-shrink:0}
+#sidebar-top{padding:calc(14px + var(--sg-topo)) 14px 12px;flex-shrink:0}
 .brand{display:flex;align-items:center;gap:10px;margin-bottom:14px}
 .brand-icon{
   width:28px;height:28px;border-radius:var(--r-chip);background:var(--ink);
@@ -159,7 +174,8 @@ input[type="search"]:focus{border-color:var(--muted)}
 /* ---------- PAINEL DE AJUSTES ---------- */
 #sheet{
   display:none;position:fixed;inset:0;z-index:3000;
-  align-items:flex-start;justify-content:center;padding:48px 20px 20px;
+  align-items:flex-start;justify-content:center;
+  padding:calc(48px + var(--sg-topo)) 20px calc(20px + var(--sg-baixo));
   background:rgba(10,14,18,.5);backdrop-filter:blur(2px);
 }
 #sheet.open{display:flex}
@@ -266,7 +282,11 @@ select:focus,input:focus{border-color:var(--muted)}
 /* ---------- COLUNA PRINCIPAL ---------- */
 #main{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--surface);position:relative}
 #chat-head{
-  display:flex;align-items:center;gap:9px;padding:0 20px;height:49px;flex-shrink:0;
+  display:flex;align-items:center;gap:9px;flex-shrink:0;
+  /* A altura CRESCE em vez de o conteudo encolher: com box-sizing
+     border-box, so acrescentar padding espremeria os botoes. */
+  padding:var(--sg-topo) calc(20px + var(--sg-dir)) 0 calc(20px + var(--sg-esq));
+  height:calc(49px + var(--sg-topo));
   border-bottom:1px solid var(--line);background:var(--surface);
 }
 #hamburger{display:none;background:none;border:none;font-size:17px;cursor:pointer;color:var(--ink);padding:4px 6px 4px 0}
@@ -537,7 +557,7 @@ select:focus,input:focus{border-color:var(--muted)}
   #sidebar{
     position:fixed;top:0;bottom:0;left:0;width:84vw;max-width:300px;z-index:50;
     transform:translateX(-100%);transition:transform .22s ease;box-shadow:4px 0 28px rgba(10,14,18,.3);
-    padding-bottom:env(safe-area-inset-bottom);
+    padding-bottom:var(--sg-baixo);
   }
   #sidebar.open{transform:translateX(0)}
   #overlay.open{display:block}
@@ -545,7 +565,10 @@ select:focus,input:focus{border-color:var(--muted)}
   /* Cabecalho: o modelo e o estado mais util da tela e some no desktop
      por falta de espaco. No celular ele FICA — e o que responde a
      pergunta "quem esta me respondendo". O agente cede o lugar. */
-  #chat-head{padding:0 8px 0 4px;height:54px;gap:6px}
+  #chat-head{
+    padding:var(--sg-topo) calc(8px + var(--sg-dir)) 0 calc(4px + var(--sg-esq));
+    height:calc(54px + var(--sg-topo));gap:6px;
+  }
   #topbar-title{font-size:14px}
   #head-agent{display:none}
   #head-model{display:inline-block;max-width:36vw;overflow:hidden;text-overflow:ellipsis}
@@ -588,7 +611,7 @@ select:focus,input:focus{border-color:var(--muted)}
   select,input[type="password"],input[type="text"]{padding:10px}
 
   /* Barra de gestos do Android: sem isto o campo fica por baixo dela. */
-  #input-area{padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
+  #input-area{padding:8px calc(10px + var(--sg-dir)) calc(10px + var(--sg-baixo)) calc(10px + var(--sg-esq))}
   #input-row{padding:5px 5px 5px 2px;border-radius:22px}
   #prompt{font-size:16px;padding:9px 6px}
   .input-hint{display:none}
@@ -599,9 +622,9 @@ select:focus,input:focus{border-color:var(--muted)}
   #conv-scroll,#sheet-box{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 
   #scroll-btn{bottom:88px;right:14px;width:38px;height:38px}
-  #sheet{padding:16px 12px}
+  #sheet{padding:calc(16px + var(--sg-topo)) 12px calc(12px + var(--sg-baixo))}
   #sheet-box{max-height:calc(100dvh - 32px)}
-  #toast-container{left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom))}
+  #toast-container{left:12px;right:12px;bottom:calc(14px + var(--sg-baixo))}
   .toast{max-width:none}
 }
 

@@ -40,6 +40,7 @@
 !android-res/
 !android-res/xml/
 !android-res/xml/*.xml
+!android-res/*.py
 !.github/
 !.github/workflows/
 !.github/workflows/*.yml
