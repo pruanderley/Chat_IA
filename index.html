@@ -1965,6 +1965,7 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
   // mostrar o trabalho inteiro, nao so a ultima perna dele.
   let acumulado='', ferramentas=(retomada&&retomada.ferramentas)||0, primeiro=true, encerrou=false;
   let tentativas=0, ultimaAtividade=Date.now(), motivoAborto=null;
+  let turnoComecou=false, foiParaFila=false, enviadoEm=0;
   const tInicio=Date.now();
   let ultimoByte=Date.now();
   let rotulo='';
@@ -1999,8 +2000,26 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
 
   const SEM_BYTE_MS = 180000;
   const SEM_EVENTO_MS = 300000;
+  // Uma mensagem que caiu na fila nunca vai gerar evento. Esperar os cinco
+  // minutos do vigia antigo e so prolongar o silencio: em 30s ja da para
+  // afirmar que o turno nao comecou.
+  const SEM_INICIO_MS = 30000;
   const vigia = setInterval(()=>{
     pintarEspera();
+    if(enviadoEm && !turnoComecou && Date.now()-enviadoEm > SEM_INICIO_MS){
+      motivoAborto = foiParaFila
+        ? 'Esta sessao estava ocupada com um turno que nao terminou, e a sua '+
+          'mensagem foi para a fila em vez de rodar. Abri espaco: mande de novo '+
+          'que agora ela comeca limpa.'
+        : 'A sessao aceitou a mensagem mas nao comecou a responder em '+
+          Math.round(SEM_INICIO_MS/1000)+'s. Mande de novo: a proxima tentativa '+
+          'abre uma sessao nova.';
+      // Descartar o ID preso: insistir nele repetiria a fila. O historico
+      // desta conversa se perde, mas uma sessao que nao inicia nao serve
+      // para nada - e o usuario fica sabendo, em vez de esperar calado.
+      c.sessionID = null;
+      ctrl.abort(); return;
+    }
     if(Date.now()-ultimaAtividade > SEM_EVENTO_MS){
       motivoAborto = 'Passaram '+Math.round(SEM_EVENTO_MS/60000)+' minutos sem o servidor '+
         'dar sinal sobre esta conversa. Em Ajustes, copie o diagnóstico antes de tentar de novo.';
@@ -2063,6 +2082,29 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
       // Numa retomada a sessao ja recebeu a imagem; reenviar duplicaria o
       // anexo e o custo. So vai junto quando a sessao ainda nao a tem.
       if(!sessaoTemHistorico && anexos && anexos.length) corpo.files = anexos;
+
+      // LIMPAR TURNO PRESO antes de mandar.
+      //
+      // Um prompt enviado a uma sessao que o servidor ainda considera em
+      // execucao nao inicia turno nenhum: ele e entregue a caixa de entrada
+      // (o servidor responde delivery:"steer") e fica esperando o turno
+      // atual acabar. Se esse turno nunca acaba, a mensagem nunca roda.
+      // Era esta a fila: varias perguntas paradas, entregues todas juntas
+      // la na frente, em eventos session.inbox.delivered.
+      //
+      // Isto so apareceu quando a sessao passou a ser preservada entre
+      // trocas de modelo. Antes cada troca criava uma sessao limpa e o
+      // problema nao existia.
+      //
+      // /interrupt e o nome certo nesta versao: /abort, /stop e /cancel
+      // devolvem 404, foi medido no 2.6.7.
+      try{
+        const ab = await ocFetch('/api/session/'+encodeURIComponent(c.sessionID)+'/interrupt',{
+          method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'
+        });
+        DIAG.add('POST interrupt -> HTTP '+ab.status);
+      }catch(e){ DIAG.add('interrupt nao respondeu: '+e.message); }
+
       const pr=await ocFetch('/api/session/'+encodeURIComponent(c.sessionID)+'/prompt',{
         method:'POST', headers:{'Content-Type':'application/json'},
         body:JSON.stringify(corpo)
@@ -2094,7 +2136,7 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
       if(!res.body) throw new Error('o servidor respondeu sem corpo no /api/event');
       reader=res.body.getReader();
 
-      if(!enviado){ enviado=true; await enviarPrompt(); }
+      if(!enviado){ enviado=true; await enviarPrompt(); enviadoEm=Date.now(); }
 
       let buf='';
       while(!encerrou){
@@ -2115,6 +2157,19 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
           const sid = d.sessionID || (d.part&&d.part.sessionID) || (d.info&&d.info.sessionID);
           if(sid && sid!==c.sessionID) continue;
           ultimaAtividade=Date.now();
+
+          // Sinais de que o turno realmente comecou, em vez de so ter sido
+          // aceito. Sem isto o app espera cinco minutos calado por uma
+          // resposta que nunca foi iniciada.
+          if(tipo==='session.step.started' || tipo==='session.text.started' ||
+             tipo==='session.text.delta'   || tipo==='session.reasoning.delta' ||
+             tipo==='session.reasoning.started' || tipo==='session.tool.called'){
+            turnoComecou = true;
+          }
+          if(tipo==='session.inbox.delivered'){
+            foiParaFila = true;
+            DIAG.add('mensagem entregue a caixa de entrada: a sessao estava ocupada');
+          }
 
           let pedaco=null, somar=true, pid='_';
           if(tipo==='session.text.delta' && typeof d.delta==='string'){
