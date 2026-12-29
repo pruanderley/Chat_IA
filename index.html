@@ -261,6 +261,10 @@ select:focus,input:focus{border-color:var(--muted)}
 .prio-row + .sheet-opt{border-top:1px solid var(--line-soft)}
 .prio-row b{display:block;font-size:12.5px;font-weight:500;color:var(--ink)}
 .prio-row > span{display:block;font-size:11.5px;color:var(--muted);line-height:1.45;margin:1px 0 7px}
+.dica-prov{
+  display:block;font-family:var(--mono);font-size:10.5px;color:var(--faint);
+  line-height:1.5;margin:6px 0 0;word-break:break-word;
+}
 .zoom-btns{display:flex;align-items:center;gap:4px;flex-shrink:0}
 .zoom-btns button{
   width:26px;height:26px;border-radius:var(--r-field);border:1px solid var(--line);
@@ -809,6 +813,12 @@ select:focus,input:focus{border-color:var(--muted)}
           <option value="sogratis">Somente gratuitas</option>
         </select>
       </div>
+      <div class="prio-row">
+        <b>Provedores gratuitos</b>
+        <span>Separados por vírgula. Tudo que vier destes provedores conta como grátis, além dos modelos que já trazem "free" no nome.</span>
+        <input type="text" id="prov-gratis" spellcheck="false" autocomplete="off" placeholder="ollama, google, …">
+        <span id="dica-prov" class="dica-prov"></span>
+      </div>
       <div class="sheet-opt">
         <span class="opt-text"><b>Render rápido</b><span>Pinta a resposta em blocos maiores, em vez de letra a letra.</span></span>
         <label class="turbo-toggle">
@@ -885,6 +895,23 @@ let zoomLevel = 100, turboMode = true, autoFallback = true, darkMode = false, no
 // 'pagas' | 'gratis' | 'sogratis'. Manda na ordem do seletor E na fila do
 // fallback, para que as duas nunca discordem.
 let prioridadeModelos = 'pagas';
+
+// Provedores cujos modelos contam como gratuitos mesmo sem "free" no nome.
+//
+// POR QUE E EDITAVEL E NAO UMA LISTA FIXA: depende da SUA conta, nao do
+// provedor. Os modelos do Gemini sao gratuitos na camada gratuita do AI
+// Studio, mas a mesma chave com faturamento ligado passa a ser cobrada.
+// Uma lista cravada no codigo estaria certa hoje e errada depois, sem
+// avisar — e o erro apareceria como cobranca, nao como mensagem.
+//
+// O openrouter NAO entra: la convivem modelos gratuitos e pagos, e os
+// gratuitos ja se identificam pelo sufixo :free. Marcar o provedor inteiro
+// faria os pagos dele passarem por gratis.
+//
+// O groq tambem fica de fora, a seu pedido. Se mudar de ideia, e so
+// acrescentar no campo em Ajustes.
+const PROV_GRATIS_PADRAO = ['ollama','lmstudio','llamacpp','llama-cpp','localai','google','cloudflare'];
+let provedoresGratis = PROV_GRATIS_PADRAO.slice();
 let saveTimer = null, lastRenderSig = null, rafPending = false;
 let lastPromptContext = { cId: null, text: '' };
 
@@ -902,6 +929,7 @@ const zoomVal=$('zoom-val');
 const turboCheck=$('turbo-mode'), turboStatus=$('turbo-status');
 const fallbackCheck=$('fallback-mode'), fallbackStatus=$('fallback-status');
 const selPrioridade=$('sel-prioridade');
+const provGratisInput=$('prov-gratis'), dicaProv=$('dica-prov');
 const darkBtn=$('dark-btn'), notifBtn=$('notif-btn');
 const convSearch=$('conv-search'), charCounter=$('char-counter');
 const scrollBtn=$('scroll-btn');
@@ -921,6 +949,7 @@ const DIAG={
       'agente   : '+(currentAgent||'?'),
       'fallback : '+(autoFallback?'ON':'OFF'),
       'priorid. : '+prioridadeModelos,
+      'prov.free: '+provedoresGratis.join(','),
       'origem   : '+location.origin+(window.Capacitor?'  (dentro do APK)':'  (navegador)'),
       'navegador: '+navigator.userAgent,
       '',
@@ -983,13 +1012,34 @@ function ocFetch(path, opts={}){
   return fetch(api(path), Object.assign({}, opts, {headers}));
 }
 
+// Duas maneiras de um modelo ser gratuito:
+//   1. o provedor esta na sua lista de provedores gratuitos (Ajustes);
+//   2. o proprio nome traz "free" — o caso do OpenRouter (:free) e das
+//      gratuitas do Zen.
+// A segunda sozinha nao bastava: gemini-3.8-flash e gpt-oss-120b nao tem
+// "free" no nome e eram rotulados como pagos. No modo "Pagas primeiro"
+// isso jogava o Gemini para a frente da fila; em "Somente gratuitas",
+// deixava ele de fora. O contrario do certo nos dois casos.
 function ehGratis(m){
-  // Modelo local roda na sua maquina: nao ha cobranca, mesmo sem "free"
-  // no nome. Sem esta linha o Qwen do Ollama era tratado como pago e
-  // ficava de fora quando "Escalar para pagos" estivesse desligado —
-  // justo o modelo que voce quer no plano B offline.
-  if(/^(ollama|lmstudio|llamacpp|llama-cpp|localai)$/i.test(m.providerID||'')) return true;
+  const prov = String(m.providerID||'').toLowerCase();
+  if(provedoresGratis.includes(prov)) return true;
   return /free/i.test((m.id||'') + ' ' + (m.name||''));
+}
+
+function lerProvedoresGratis(txt){
+  return String(txt||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+}
+
+// Mostra embaixo do campo quais provedores existem de fato na lista atual.
+// Sem isto voce teria que adivinhar o identificador certo para digitar — se
+// o Gemini entra como "google" ou com outro nome, por exemplo.
+function atualizarDicaProvedores(){
+  if(!dicaProv) return;
+  const vistos = [...new Set(models.map(m=>String(m.providerID||'').toLowerCase()))]
+                   .filter(Boolean).sort();
+  dicaProv.textContent = vistos.length
+    ? 'Provedores na sua lista agora: ' + vistos.join(', ')
+    : 'Conecte-se ao servidor para ver os provedores disponíveis.';
 }
 
 // Ordena a lista conforme a prioridade escolhida. O seletor e a fila do
@@ -1373,21 +1423,34 @@ ocUrlInput.addEventListener('input', checarLNA);
 function renderizarModelos(){
   if(!models.length){
     selModel.innerHTML='<option value="">Nenhum modelo disponível</option>';
-    currentModel=null; return;
+    currentModel=null; atualizarDicaProvedores(); return;
   }
   ordenarModelos();
+
+  // Em "Somente gratuitas" as pagas somem tambem do seletor: o ajuste diz
+  // "somente", entao a tela tem que dizer a mesma coisa. Mas se nao houver
+  // NENHUMA gratuita, mostrar tudo e melhor que deixar a lista vazia e o
+  // app inutilizavel — com aviso, para a troca nao ser silenciosa.
+  let visiveis = models;
+  if(prioridadeModelos === 'sogratis'){
+    const gratis = models.filter(ehGratis);
+    if(gratis.length) visiveis = gratis;
+    else showToast('Nenhum modelo gratuito na lista. Mostrando todos.','warn',7000);
+  }
+
   selModel.innerHTML='';
-  models.forEach(m=>{
+  visiveis.forEach(m=>{
     const o=document.createElement('option');
     o.value = m.providerID + '/' + m.id;
-    // Pago agora tambem e rotulado: se a troca custa dinheiro, tem que estar escrito.
+    // Pago tambem e rotulado: se a troca custa dinheiro, tem que estar escrito.
     o.textContent = (m.name||m.id) + (ehGratis(m)?'  (grátis)':'  (pago)');
     selModel.appendChild(o);
   });
   const salvo = localStorage.getItem('chatpc_model');
-  const achado = salvo && models.find(m=>m.providerID+'/'+m.id===salvo);
+  const achado = salvo && visiveis.find(m=>m.providerID+'/'+m.id===salvo);
   currentModel = achado ? salvo : selModel.options[0].value;
   selModel.value = currentModel;
+  atualizarDicaProvedores();
   atualizarPainel();
 }
 
@@ -2000,24 +2063,42 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
 
   const SEM_BYTE_MS = 180000;
   const SEM_EVENTO_MS = 300000;
-  // Uma mensagem que caiu na fila nunca vai gerar evento. Esperar os cinco
-  // minutos do vigia antigo e so prolongar o silencio: em 30s ja da para
-  // afirmar que o turno nao comecou.
-  const SEM_INICIO_MS = 30000;
+  // DOIS prazos, porque sao dois problemas diferentes com o mesmo sintoma.
+  //
+  // COM session.inbox.delivered o servidor JA DISSE que a sessao estava
+  // ocupada e que a mensagem foi para a fila em vez de rodar. Nao ha o que
+  // esperar: 30s e o tempo de confirmar, e o ID preso e descartado, porque
+  // insistir nele so repetiria a fila.
+  //
+  // SEM esse sinal, a causa provavel e outra: o turno esta demorando a
+  // comecar. Modelo gratuito na fila do provedor nao emite evento nenhum
+  // enquanto espera — e o proprio app reconhece isso, com a mensagem
+  // "esperando ha 75s, o modelo parece em fila". Cortar em 30s contradizia
+  // essa mensagem, e cobrava o historico inteiro da sessao: justamente o
+  // que o resto desta versao foi feito para proteger.
+  //
+  // E aqui a sessao nao precisa mais ser sacrificada: o /interrupt que roda
+  // antes de cada prompt ja limpa turno preso. Mandar de novo resolve, com
+  // o historico intacto.
+  const SEM_INICIO_FILA_MS = 30000;
+  const SEM_INICIO_MS      = 150000;
   const vigia = setInterval(()=>{
     pintarEspera();
-    if(enviadoEm && !turnoComecou && Date.now()-enviadoEm > SEM_INICIO_MS){
-      motivoAborto = foiParaFila
-        ? 'Esta sessao estava ocupada com um turno que nao terminou, e a sua '+
-          'mensagem foi para a fila em vez de rodar. Abri espaco: mande de novo '+
-          'que agora ela comeca limpa.'
-        : 'A sessao aceitou a mensagem mas nao comecou a responder em '+
-          Math.round(SEM_INICIO_MS/1000)+'s. Mande de novo: a proxima tentativa '+
-          'abre uma sessao nova.';
-      // Descartar o ID preso: insistir nele repetiria a fila. O historico
-      // desta conversa se perde, mas uma sessao que nao inicia nao serve
-      // para nada - e o usuario fica sabendo, em vez de esperar calado.
-      c.sessionID = null;
+    // Lido a cada volta: se o inbox.delivered chegar no meio da espera, o
+    // prazo aperta na hora para o da fila.
+    const prazoInicio = foiParaFila ? SEM_INICIO_FILA_MS : SEM_INICIO_MS;
+    if(enviadoEm && !turnoComecou && Date.now()-enviadoEm > prazoInicio){
+      if(foiParaFila){
+        motivoAborto = 'Esta sessao estava ocupada com um turno que nao terminou, e a '+
+          'sua mensagem foi para a fila em vez de rodar. Abri espaco: mande de novo '+
+          'que agora ela comeca limpa.';
+        c.sessionID = null;   // so aqui o ID esta realmente preso
+      }else{
+        motivoAborto = 'A sessao aceitou a mensagem mas nao comecou a responder em '+
+          Math.round(SEM_INICIO_MS/1000)+'s — o provedor provavelmente deixou este '+
+          'modelo na fila. O historico foi preservado: mande de novo, ou troque de '+
+          'modelo antes de mandar.';
+      }
       ctrl.abort(); return;
     }
     if(Date.now()-ultimaAtividade > SEM_EVENTO_MS){
@@ -2585,6 +2666,23 @@ fallbackCheck.addEventListener('change',()=>{
   fallbackStatus.textContent=autoFallback?'ON':'OFF'; fallbackStatus.className=autoFallback?'on':'';
 });
 
+provGratisInput.addEventListener('change',()=>{
+  const lista = lerProvedoresGratis(provGratisInput.value);
+  if(!lista.length){
+    // Campo vazio trataria TODO modelo sem "free" no nome como pago,
+    // inclusive o Ollama. Melhor devolver o padrao e avisar.
+    provedoresGratis = PROV_GRATIS_PADRAO.slice();
+    provGratisInput.value = provedoresGratis.join(', ');
+    showToast('Lista vazia — voltei para o padrão.','warn',5000);
+  } else {
+    provedoresGratis = lista;
+  }
+  localStorage.setItem('chatpc_prov_gratis', provedoresGratis.join(','));
+  // O que e gratis mudou, entao a ordem e os rotulos mudam junto.
+  localStorage.removeItem('chatpc_model');
+  renderizarModelos();
+});
+
 selPrioridade.addEventListener('change',()=>{
   prioridadeModelos=selPrioridade.value;
   localStorage.setItem('chatpc_prioridade',prioridadeModelos);
@@ -2708,6 +2806,9 @@ function init(){
   darkMode=(localStorage.getItem('chatpc_dark')||'1')==='1';
   turboMode=localStorage.getItem('chatpc_turbo')!=='false';
   autoFallback=localStorage.getItem('chatpc_fallback')!=='false';
+  const provSalvos=localStorage.getItem('chatpc_prov_gratis');
+  provedoresGratis=provSalvos ? lerProvedoresGratis(provSalvos) : PROV_GRATIS_PADRAO.slice();
+  if(!provedoresGratis.length) provedoresGratis=PROV_GRATIS_PADRAO.slice();
   prioridadeModelos=localStorage.getItem('chatpc_prioridade')||'pagas';
   // Quem ja tinha desligado "escalar para pagos" na versao anterior continua
   // sem pagar nada: aquele desligado vira "somente gratuitas".
@@ -2725,6 +2826,8 @@ function init(){
   fallbackCheck.checked=autoFallback;
   fallbackStatus.textContent=autoFallback?'ON':'OFF'; fallbackStatus.className=autoFallback?'on':'';
   selPrioridade.value=prioridadeModelos;
+  provGratisInput.value=provedoresGratis.join(', ');
+  atualizarDicaProvedores();
   applyZoom(); applyDark();
   renderConvList(); renderMessages(true);
 
