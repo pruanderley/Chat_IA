@@ -1021,6 +1021,21 @@ function ocFetch(path, opts={}){
 // isso jogava o Gemini para a frente da fila; em "Somente gratuitas",
 // deixava ele de fora. O contrario do certo nos dois casos.
 function ehGratis(m){
+  // O SERVIDOR JA DIZ O PRECO. Cada modelo traz  cost[0].input  e
+  // cost[0].output  em US$ por milhao de tokens. Zero nos dois e gratis,
+  // e isso vale POR MODELO — nao por provedor.
+  //
+  // Medido na lista real desta conta, a regra por provedor errava nos dois
+  // sentidos: rotulava como gratis os nove Gemini pagos (o Carbon custa
+  // US$ 4 de entrada e US$ 20 de saida por milhao) e rotulava como pago o
+  // Big Pickle, que custa zero. Como a prioridade E a fila do fallback leem
+  // este rotulo, o primeiro erro podia gastar credito sozinho, em silencio.
+  const c = Array.isArray(m.cost) ? m.cost[0] : null;
+  if(c && c.input !== undefined && c.output !== undefined)
+    return Number(c.input) === 0 && Number(c.output) === 0;
+
+  // Sem preco declarado, valem as pistas antigas: a lista de provedores
+  // (editavel em Ajustes) e o "free" no nome.
   const prov = String(m.providerID||'').toLowerCase();
   if(provedoresGratis.includes(prov)) return true;
   return /free/i.test((m.id||'') + ' ' + (m.name||''));
@@ -2312,8 +2327,30 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
             throw new Error((d.error&&d.error.message) || d.message ||
               (nomeModeloAtual+': '+causaExec.frase));
           }
-          if(tipo==='session.execution.interrupted'){ encerrou=true; break; }
-          if(tipo==='session.idle' || tipo==='session.execution.succeeded'){ encerrou=true; break; }
+          // ECO DO NOSSO PROPRIO /interrupt.
+          //
+          // O interrupt roda logo antes do prompt, para limpar turno preso.
+          // Mas o stream de eventos ja esta aberto quando ele dispara, e o
+          // servidor pode anunciar essa interrupcao — com
+          // session.execution.interrupted ou com session.idle. Sem a guarda
+          // abaixo o app lia esse aviso como o fim do turno NOVO e fechava a
+          // resposta vazia em menos de um segundo.
+          //
+          // turnoComecou so fica verdadeiro quando chega step.started, texto
+          // ou raciocinio DESTE turno. Antes disso, qualquer evento de fim
+          // so pode ser sobra do turno anterior.
+          //
+          // Nao dispara hoje porque o 2.6.7 fica calado ao interromper sessao
+          // ociosa. Dispararia exatamente quando a sessao estivesse presa —
+          // o unico caso em que o interrupt importa.
+          if(tipo==='session.execution.interrupted'){
+            if(!turnoComecou){ DIAG.add('interrupted antes do turno comecar: ignorado'); continue; }
+            encerrou=true; break;
+          }
+          if(tipo==='session.idle' || tipo==='session.execution.succeeded'){
+            if(!turnoComecou){ DIAG.add(tipo+' antes do turno comecar: ignorado'); continue; }
+            encerrou=true; break;
+          }
         }
       }
       try{ await reader.cancel(); }catch(e){}
