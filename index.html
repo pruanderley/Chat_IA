@@ -910,7 +910,20 @@ let prioridadeModelos = 'pagas';
 //
 // O groq tambem fica de fora, a seu pedido. Se mudar de ideia, e so
 // acrescentar no campo em Ajustes.
-const PROV_GRATIS_PADRAO = ['ollama','lmstudio','llamacpp','llama-cpp','localai','google','cloudflare'];
+// Agora que o PRECO decide, esta lista e so a reserva para quem nao o
+// declara — e por isso ela guarda apenas provedores gratuitos POR
+// CONSTRUCAO: inferencia local, que roda na sua maquina.
+//
+// O google saiu. Foi a licao desta rodada: la convivem o Gemma a custo
+// zero e o Gemini 4 Carbon a US$ 4/20 por milhao. Enquanto todos declaram
+// preco, a reserva nem e consultada; mas um modelo Google novo que chegue
+// sem preco declarado voltaria a ser chamado de gratis — o erro original,
+// so que mais raro e mais dificil de notar. O cloudflare saiu pelo mesmo
+// motivo: tem franquia gratuita e cobranca depois dela.
+//
+// Na duvida o rotulo passa a ser "pago", que e o lado barato de errar:
+// chamar de pago o que e gratis nao custa nada; o contrario custa.
+const PROV_GRATIS_PADRAO = ['ollama','lmstudio','llamacpp','llama-cpp','localai'];
 let provedoresGratis = PROV_GRATIS_PADRAO.slice();
 let saveTimer = null, lastRenderSig = null, rafPending = false;
 let lastPromptContext = { cId: null, text: '' };
@@ -1030,9 +1043,16 @@ function ehGratis(m){
   // US$ 4 de entrada e US$ 20 de saida por milhao) e rotulava como pago o
   // Big Pickle, que custa zero. Como a prioridade E a fila do fallback leem
   // este rotulo, o primeiro erro podia gastar credito sozinho, em silencio.
+  // Number(null) e Number('') valem ZERO em JavaScript. Com a checagem
+  // apenas de !== undefined, um preco declarado como null ou vazio — o
+  // jeito comum de dizer "nao sei" — era lido como gratuito. O erro cairia
+  // de novo para o lado que gasta dinheiro.
+  const num = v => (v===null || v===undefined || v==='') ? NaN : Number(v);
   const c = Array.isArray(m.cost) ? m.cost[0] : null;
-  if(c && c.input !== undefined && c.output !== undefined)
-    return Number(c.input) === 0 && Number(c.output) === 0;
+  if(c){
+    const entra = num(c.input), sai = num(c.output);
+    if(Number.isFinite(entra) && Number.isFinite(sai)) return entra===0 && sai===0;
+  }
 
   // Sem preco declarado, valem as pistas antigas: a lista de provedores
   // (editavel em Ajustes) e o "free" no nome.
@@ -2044,6 +2064,9 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
   let acumulado='', ferramentas=(retomada&&retomada.ferramentas)||0, primeiro=true, encerrou=false;
   let tentativas=0, ultimaAtividade=Date.now(), motivoAborto=null;
   let turnoComecou=false, foiParaFila=false, enviadoEm=0;
+  // UM evento de fim pode ser engolido como eco do nosso proprio
+  // /interrupt. So um: ver o porque junto da guarda, mais abaixo.
+  let ecoInterrupt=false;
   const tInicio=Date.now();
   let ultimoByte=Date.now();
   let rotulo='';
@@ -2194,6 +2217,9 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
       //
       // /interrupt e o nome certo nesta versao: /abort, /stop e /cancel
       // devolvem 404, foi medido no 2.6.7.
+      // Arma a guarda ANTES do POST: o eco pode chegar pelo stream antes
+      // mesmo de esta chamada retornar.
+      ecoInterrupt = true;
       try{
         const ab = await ocFetch('/api/session/'+encodeURIComponent(c.sessionID)+'/interrupt',{
           method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'
@@ -2343,12 +2369,25 @@ async function rodar(c, texto, tentados = new Set(), provedoresRuins = new Set()
           // Nao dispara hoje porque o 2.6.7 fica calado ao interromper sessao
           // ociosa. Dispararia exatamente quando a sessao estivesse presa —
           // o unico caso em que o interrupt importa.
-          if(tipo==='session.execution.interrupted'){
-            if(!turnoComecou){ DIAG.add('interrupted antes do turno comecar: ignorado'); continue; }
-            encerrou=true; break;
-          }
-          if(tipo==='session.idle' || tipo==='session.execution.succeeded'){
-            if(!turnoComecou){ DIAG.add(tipo+' antes do turno comecar: ignorado'); continue; }
+          // A guarda engole UM evento de fim, nao todos.
+          //
+          // Com  !turnoComecou  sozinho, qualquer fim antes do primeiro
+          // sinal do turno era ignorado para sempre. Isso cobre o eco do
+          // interrupt, mas tambem engole o fim de um turno que termina sem
+          // produzir nada — resposta vazia, recusa do provedor, filtro. Ali
+          // o app ficava mudo ate o corte dos 150s, em vez de fechar na
+          // hora dizendo "(resposta vazia)".
+          //
+          // Nos emitimos exatamente UM interrupt por prompt, entao ha no
+          // maximo UM eco. Consumir a guarda resolve os dois casos: o eco
+          // e descartado, e o fim seguinte encerra normalmente.
+          if(tipo==='session.execution.interrupted' || tipo==='session.idle' ||
+             tipo==='session.execution.succeeded'){
+            if(!turnoComecou && ecoInterrupt){
+              ecoInterrupt = false;
+              DIAG.add(tipo+' antes do turno comecar: eco do interrupt, ignorado');
+              continue;
+            }
             encerrou=true; break;
           }
         }
